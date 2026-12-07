@@ -13,15 +13,19 @@
 # limitations under the License.
 #
 # Runtime directory initialization, NGINX/PHP-FPM templating, dynamic
-# upload/memory overrides, DB driver activation, and Moodle 5.1+ /public
-# webroot alignment. Sourced by /opt/setup_moodle.sh.
+# upload/memory overrides, rootless PVC config migration, DB driver activation,
+# and Moodle 5.1+ /public webroot alignment. Sourced by /opt/setup_moodle.sh.
+
+MOODLE_TEMPLATES_DIR="${MOODLE_TEMPLATES_DIR:-/usr/share/moodle/templates}"
 
 setupPath() {
   echo "Checking if $1 exists ..."
   if [ ! -d "$1" ]; then
-    echo "Does not, creating $1 and adjusting owner and permissions ..."
+    echo "Does not, creating $1 ..."
     mkdir -p "$1"
-    chown -R "$2:$3" "$1"
+    if [ "$(id -u)" -eq 0 ] && [ -n "${2:-}" ] && [ -n "${3:-}" ]; then
+      chown -R "$2:$3" "$1"
+    fi
     printf 'Done with setting up %s ...\n\n' "$1"
   else
     echo "Yes! All set with $1 ..."
@@ -29,20 +33,27 @@ setupPath() {
 }
 
 moodle_init_directories() {
+  # Writable rootless runtime & home paths under /tmp (compatible with readOnlyRootFilesystem: true)
+  setupPath /tmp/run www www
+  setupPath /tmp/home www www
+  setupPath /tmp/composer www www
+  setupPath /tmp/clamav www www
+
   # Moodle temp paths
   setupPath /tmp/moodle www www
   setupPath /tmp/moodle/localcache www www
 
   # NGINX temp paths
-  setupPath /tmp/nginx www root
-  setupPath /tmp/nginx/client_temp www root
-  setupPath /tmp/nginx/proxy_temp www root
-  setupPath /tmp/nginx/fastcgi_temp www root
-  setupPath /tmp/nginx/uwsgi_temp www root
-  setupPath /tmp/nginx/scgi_temp www root
+  setupPath /tmp/nginx www www
+  setupPath /tmp/nginx/client_temp www www
+  setupPath /tmp/nginx/proxy_temp www www
+  setupPath /tmp/nginx/fastcgi_temp www www
+  setupPath /tmp/nginx/uwsgi_temp www www
+  setupPath /tmp/nginx/scgi_temp www www
 
-  setupPath /etc/nginx root root
-  setupPath /etc/php83 root root
+  setupPath /etc/nginx www www
+  setupPath /etc/php83 www www
+  setupPath /etc/php83/conf.d www www
 
   setupPath "$MOODLE_ROOT_PATH" www www
   setupPath "$MOODLE_PATH" www www
@@ -51,25 +62,68 @@ moodle_init_directories() {
   setupPath "$MOODLE_DATAROOT_PATH/moosh" www www
 }
 
+moodle_migrate_rootless_configs() {
+  # Idempotently migrate pre-existing PVC configs created by earlier root-based images
+  # so NGINX and PHP-FPM bind PIDs/sockets under /tmp/run without root privileges.
+  nginx_conf="${1:-/etc/nginx/nginx.conf}"
+  php_fpm_conf="${2:-/etc/php83/php-fpm.conf}"
+  php_pool_conf="${3:-/etc/php83/php-fpm.d/moodle.conf}"
+
+  if [ -f "$nginx_conf" ]; then
+    sed -i \
+      -e 's|^[[:space:]]*pid /run/nginx\.pid;|pid /tmp/run/nginx.pid;|g' \
+      -e 's|^[[:space:]]*user www www;|# user www www; # disabled in rootless mode|g' \
+      -e 's|^[[:space:]]*access_log on;|      access_log off;|g' \
+      -e 's|unix:/var/run/php8\.3-fpm-moodle\.sock|unix:/tmp/run/php8.3-fpm-moodle.sock|g' \
+      "$nginx_conf"
+  fi
+
+  if [ -f "$php_fpm_conf" ]; then
+    sed -i \
+      -e 's|^[[:space:]]*pid = run/php-fpm83\.pid|pid = /tmp/run/php-fpm83.pid|g' \
+      -e 's|^[[:space:]]*;*error_log = log/php83/error\.log|error_log = /proc/self/fd/2|g' \
+      "$php_fpm_conf"
+  fi
+
+  if [ -f "$php_pool_conf" ]; then
+    sed -i \
+      -e 's|^[[:space:]]*listen = /var/run/php8\.3-fpm-moodle\.sock|listen = /tmp/run/php8.3-fpm-moodle.sock|g' \
+      -e 's|^[[:space:]]*user = www|; user = www|g' \
+      -e 's|^[[:space:]]*group = www|; group = www|g' \
+      -e 's|^[[:space:]]*listen\.owner = www|; listen.owner = www|g' \
+      -e 's|^[[:space:]]*listen\.group = www|; listen.group = www|g' \
+      "$php_pool_conf"
+  fi
+}
+
+moodle_check_rootless_pvc_writable() {
+  for p in /etc/nginx /etc/php83 /etc/nginx/nginx.conf /etc/php83/php-fpm.conf /etc/php83/php-fpm.d/moodle.conf; do
+    if [ -e "$p" ] && [ ! -w "$p" ]; then
+      echo "ERROR: Path '${p}' is not writable by uid=$(id -u) (likely a pre-existing root-owned PVC)." >&2
+      echo "Run the one-shot migration Job before rolling out the rootless image:" >&2
+      echo "  kubectl apply -f k8s/jobs/migrate-rootless-pvc.yaml" >&2
+      echo "See docs/security-recommendations.md for Filestore NFS and Regional PD upgrade steps." >&2
+      exit 1
+    fi
+  done
+}
+
 moodle_configure_nginx_and_php() {
-  echo "Checking if NGINX config files exists in nfs ..."
+  moodle_check_rootless_pvc_writable
+
+  echo "Checking if NGINX config files exist in persistent volume ..."
   if [ ! -f "/etc/nginx/nginx.conf" ]; then
-    echo "NGINX config files not present..ensuring they are now..."
-    sudo -u root cp -R /root/etc/nginx/* /etc/nginx/
-    echo "Done ensuring NGINX config files are present.."
+    echo "NGINX config files not present; copying defaults from ${MOODLE_TEMPLATES_DIR}/etc/nginx ..."
+    cp -R "${MOODLE_TEMPLATES_DIR}/etc/nginx/"* /etc/nginx/
+    echo "Done ensuring NGINX config files are present."
   fi
-  echo "Done checking if NGINX config files exists in nfs ..."
 
-  echo "Checking if PHP8.3 config files exists in nfs ..."
+  echo "Checking if PHP 8.3 config files exist in persistent volume ..."
   if [ ! -f "/etc/php83/php-fpm.conf" ]; then
-    echo "PHP8.3 config files not present..ensuring they are now..."
-    sudo -u root cp -R /root/etc/php83/* /etc/php83/
-    echo "Done ensuring PHP8.3 config files are present.."
+    echo "PHP 8.3 config files not present; copying defaults from ${MOODLE_TEMPLATES_DIR}/etc/php83 ..."
+    cp -R "${MOODLE_TEMPLATES_DIR}/etc/php83/"* /etc/php83/
+    echo "Done ensuring PHP 8.3 config files are present."
   fi
-  echo "Done checking if PHP8.3 config files exists in nfs ..."
-
-  echo "Cleaning root's temp files ..."
-  rm -rvf /root/etc
 
   # Render templates with envsubst
   if [ -f "/etc/nginx/nginx.conf-template" ]; then
@@ -124,15 +178,19 @@ moodle_configure_nginx_and_php() {
     sed -i "s/^pm\.max_children = .*/pm.max_children = $PHP_FPM_MAX_CHILDREN/" /etc/php83/php-fpm.d/moodle.conf
   fi
 
+  # Ensure existing PVC configs are aligned with rootless /tmp/run PIDs and sockets
+  moodle_migrate_rootless_configs /etc/nginx/nginx.conf /etc/php83/php-fpm.conf /etc/php83/php-fpm.d/moodle.conf
+
   # Conditionally enable and verify the PHP database driver matching DB_TYPE ("mysqli" or "pgsql")
   DB_TYPE="${DB_TYPE:-mysqli}"
   if [ "$DB_TYPE" = "pgsql" ]; then
     echo "Configuring PHP 8.3 database extensions for PostgreSQL / AlloyDB (DB_TYPE=pgsql)..."
     export DB_HOST_PORT="${DB_HOST_PORT:-5432}"
+    rm -fv /etc/php83/conf.d/00_pgsql.ini /etc/php83/conf.d/01_pdo_pgsql.ini \
+           /etc/php83/conf.d/01_mysqlnd.ini /etc/php83/conf.d/02_mysqli.ini /etc/php83/conf.d/02_pdo_mysql.ini
     echo "extension=pdo.so" > /etc/php83/conf.d/00_pdo.ini
     echo "extension=pgsql.so" > /etc/php83/conf.d/02_pgsql.ini
     echo "extension=pdo_pgsql.so" > /etc/php83/conf.d/02_pdo_pgsql.ini
-    rm -fv /etc/php83/conf.d/01_mysqlnd.ini /etc/php83/conf.d/02_mysqli.ini /etc/php83/conf.d/02_pdo_mysql.ini
     if ! php83 -m | grep -qx "pgsql"; then
       echo "ERROR: DB_TYPE is set to 'pgsql', but the PHP 'pgsql' extension is not loaded!" >&2
       exit 1
@@ -140,11 +198,12 @@ moodle_configure_nginx_and_php() {
   else
     echo "Configuring PHP 8.3 database extensions for MySQL / Cloud SQL (DB_TYPE=$DB_TYPE)..."
     export DB_HOST_PORT="${DB_HOST_PORT:-3306}"
+    rm -fv /etc/php83/conf.d/00_pgsql.ini /etc/php83/conf.d/01_pdo_pgsql.ini \
+           /etc/php83/conf.d/02_pgsql.ini /etc/php83/conf.d/02_pdo_pgsql.ini
     echo "extension=pdo.so" > /etc/php83/conf.d/00_pdo.ini
     echo "extension=mysqlnd.so" > /etc/php83/conf.d/01_mysqlnd.ini
     echo "extension=mysqli.so" > /etc/php83/conf.d/02_mysqli.ini
     echo "extension=pdo_mysql.so" > /etc/php83/conf.d/02_pdo_mysql.ini
-    rm -fv /etc/php83/conf.d/02_pgsql.ini /etc/php83/conf.d/02_pdo_pgsql.ini
     if ! php83 -m | grep -qx "mysqli"; then
       echo "ERROR: DB_TYPE is set to '$DB_TYPE', but the PHP 'mysqli' extension is not loaded!" >&2
       exit 1

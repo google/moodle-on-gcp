@@ -15,7 +15,9 @@
 # First-boot Moodle download, checksum verification, Composer dependency
 # installation, database bootstrap, config.php hardening, ClamAV DB init,
 # publicpaths port-8080 adjustment, and Boost CSS precompilation.
-# Sourced by /opt/setup_moodle.sh.
+# Runs fully rootless as user `www` (UID 1000). Sourced by /opt/setup_moodle.sh.
+
+MOODLE_TEMPLATES_DIR="${MOODLE_TEMPLATES_DIR:-/usr/share/moodle/templates}"
 
 moodle_apply_read_replica_config() {
   cfg_file="$1"
@@ -56,12 +58,14 @@ moodle_install_initial() {
     rm -fv /tmp/moodle.tar.gz
     printf 'Done downloading and extracting MOODLE files ...\n\n'
 
-    echo "Setting proper ownership on moodle root and data directories ..."
-    chown -R www:www "$MOODLE_PATH" && chown -R www:www "$MOODLE_DATAROOT_PATH"
+    if [ "$(id -u)" -eq 0 ]; then
+      echo "Setting proper ownership on moodle root and data directories ..."
+      chown -R www:www "$MOODLE_PATH" && chown -R www:www "$MOODLE_DATAROOT_PATH"
+    fi
 
     if [ -f "$MOODLE_PATH/composer.json" ] && [ ! -f "$MOODLE_PATH/vendor/autoload.php" ]; then
       echo "Installing Moodle Composer dependencies (required for Moodle 5.1+) ..."
-      sudo -u www composer install --no-dev --classmap-authoritative --no-interaction --working-dir="$MOODLE_PATH"
+      composer install --no-dev --classmap-authoritative --no-interaction --working-dir="$MOODLE_PATH"
       echo "Done installing Moodle Composer dependencies ..."
     fi
 
@@ -73,7 +77,7 @@ moodle_install_initial() {
     find "$MOODLE_DATAROOT_PATH" -type f -exec chmod 0640 {} +
 
     echo "Generating config.php file ..."
-    sudo -u www php83 -d max_input_vars=10000 \
+    php83 -d max_input_vars=10000 \
       "$MOODLE_PATH/admin/cli/install.php" \
       --lang="$MOODLE_LANGUAGE" \
       --wwwroot="$SITE_URL" \
@@ -98,7 +102,7 @@ moodle_install_initial() {
     echo "Done generating config.php file ..."
 
     echo "Installing database ..."
-    sudo -u www php83 -d max_input_vars=10000 \
+    php83 -d max_input_vars=10000 \
       "$MOODLE_PATH/admin/cli/install_database.php" \
       --lang="$MOODLE_LANGUAGE" \
       --fullname="$MOODLE_SITENAME" \
@@ -130,8 +134,7 @@ moodle_install_initial() {
     sed -i '/require_once/i $CFG->forced_plugin_settings = array("antivirus_clamav" => array("pathtoclam" => "/usr/bin/clamscan"));' "$MOODLE_PATH/config.php"
 
     echo "Configuring other specific settings ..."
-    sudo -u www \
-      MOODLE_PATH="$MOODLE_PATH" \
+    MOODLE_PATH="$MOODLE_PATH" \
       SMTP_HOST="$SMTP_HOST" \
       SMTP_PORT="$SMTP_PORT" \
       SMTP_USER="$SMTP_USER" \
@@ -164,8 +167,8 @@ moodle_install_initial() {
         }
       '
 
-    sudo -u www cp "$MOODLE_PATH/config.php" "$MOODLE_PATH/config.php.bak"
-    envsubst '$REDIS_LOCK_HOST_AND_PORT $REDIS_LOCK_AUTH_STRING $REDIS_SESSION_ID_HOST $REDIS_SESSION_ID_PORT $REDIS_SESSION_ID_AUTH_STRING' < "/root/.templates/config.php.template" \
+    cp "$MOODLE_PATH/config.php" "$MOODLE_PATH/config.php.bak"
+    envsubst '$REDIS_LOCK_HOST_AND_PORT $REDIS_LOCK_AUTH_STRING $REDIS_SESSION_ID_HOST $REDIS_SESSION_ID_PORT $REDIS_SESSION_ID_AUTH_STRING' < "${MOODLE_TEMPLATES_DIR}/config.php.template" \
       | { head -n 23 "$MOODLE_PATH/config.php.bak"; cat /dev/stdin; tail -n +24 "$MOODLE_PATH/config.php.bak"; } > "$MOODLE_PATH/config.php"
     rm -fv "$MOODLE_PATH/config.php.bak"
   fi
@@ -175,7 +178,9 @@ moodle_install_initial() {
   chmod 0444 "$MOODLE_PATH/config.php"
 
   echo "Obtaining latest and initial clamav virus databases ..."
-  /usr/bin/freshclam
+  if [ -x /usr/bin/freshclam ] && [ -f /etc/clamav/freshclam.conf ]; then
+    /usr/bin/freshclam --config-file=/etc/clamav/freshclam.conf --datadir=/tmp/clamav || true
+  fi
   echo "Done obtaining latest and initial clamav virus databases ..."
 
   # Fix publicpaths check to point to the internal container on port 8080
@@ -186,17 +191,17 @@ moodle_install_initial() {
   if [ -d "$PUBLICPATHS_DIR" ] && [ ! -f "$PUBLICPATHS_DIR/publicpaths.modified" ]; then
     echo "Adjusting publicpaths.php check to internal container on port 8080 ..."
     if [ -f "$PUBLICPATHS_DIR/publicpaths.php" ]; then
-      sudo -u www sed -i 's/\$CFG->wwwroot/"http:\/\/localhost:8080"/g' "$PUBLICPATHS_DIR/publicpaths.php"
+      sed -i 's/\$CFG->wwwroot/"http:\/\/localhost:8080"/g' "$PUBLICPATHS_DIR/publicpaths.php"
     fi
-    sudo -u www touch "$PUBLICPATHS_DIR/publicpaths.modified"
+    touch "$PUBLICPATHS_DIR/publicpaths.modified"
   fi
 
   # Precompile CSS cache for this pod
   echo "Precompiling boost's css theme ..."
-  sudo -u www php83 -d max_input_vars=10000 "$MOODLE_PATH/admin/cli/build_theme_css.php" --themes=boost
+  php83 -d max_input_vars=10000 "$MOODLE_PATH/admin/cli/build_theme_css.php" --themes=boost
 
   # Persist setup and declarative version state
-  sudo -u www touch "$MOODLE_DATAROOT_PATH/.moodle-installed"
+  touch "$MOODLE_DATAROOT_PATH/.moodle-installed"
   moodle_write_version_state
   printf 'Done with setting up Moodle ...\n\n'
 }
