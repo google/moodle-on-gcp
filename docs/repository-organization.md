@@ -19,6 +19,7 @@ Container image build pipeline for Alpine + NGINX + PHP 8.3 FPM + GNU `libiconv`
 * [`build-nginx-based-image.sh`](../4-moodle-image-builder/build-nginx-based-image.sh): Triggers Google Cloud Build to build and push the Moodle runtime image into Artifact Registry.
 * [`cloudbuild-nginx.yaml`](../4-moodle-image-builder/cloudbuild-nginx.yaml): Cloud Build specification.
 * [`Dockerfile.nginx`](../4-moodle-image-builder/Dockerfile.nginx): Multi-stage Alpine + NGINX + PHP-FPM Moodle runtime image.
+* [`base/opt/setup_moodle.sh`](../4-moodle-image-builder/base/opt/setup_moodle.sh) & `base/opt/lib/`: Modular POSIX `sh` startup pipeline (`01_runtime_config.sh`, `02_moodle_install.sh`, `03_moodle_autoupgrade.sh`, `04_moosh_and_plugins.sh`, `05_redis_muc_and_cron.sh`).
 * [`scripts/update-moodle-semver.py`](../4-moodle-image-builder/scripts/update-moodle-semver.py): Coordinated Moodle SemVer and compatibility-gated Alpine updater.
 
 ---

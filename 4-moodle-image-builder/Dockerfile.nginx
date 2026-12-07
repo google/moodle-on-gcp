@@ -67,6 +67,7 @@ ARG MOODLE_ROOT_PATH='/moodleroot-instance1' \
 ENV MOODLE_URL='' \
     MOODLE_SHA256='' \
     MOODLE_AUTOUPGRADE='false' \
+    MOODLE_ENABLE_IN_POD_CRON='true' \
     MOOSH_URL='' \
     MOOSH_SHA256='' \
     MOODLE_PLUGINS='report_benchmark tool_opcache' \
@@ -124,7 +125,9 @@ COPY --chown=root:root ["./base/moodle", "/root/.templates/moodle"]
 
 RUN (chown -R www:www /var/lib/nginx 2>/dev/null || true) \
     && chmod 1700 /opt/*.sh \
-    && (chown -R www:www /opt/*.sh 2>/dev/null || true) \
+    && chmod 0755 /opt/lib \
+    && chmod 0644 /opt/lib/*.sh \
+    && (chown -R www:www /opt/*.sh /opt/lib 2>/dev/null || true) \
     && echo "America/Sao_Paulo" > /etc/timezone
 
 ENTRYPOINT [ "/opt/entrypoint.sh" ]

@@ -65,7 +65,7 @@ In `4-moodle-image-builder/base/opt/entrypoint.sh`, `/opt/setup_moodle.sh` execu
 
 By default, `MOODLE_AUTOUPGRADE` is set to `'false'` in `k8s/base/moodle-configmap.yaml` (inherited automatically by both standard web pods and dedicated upload pods) so third-party plugin compatibility can be validated before upgrading an existing cluster.
 
-When `MOODLE_AUTOUPGRADE: 'true'` is enabled in `moodle-configmap` (`4-moodle-image-builder/base/opt/moodle_autoupgrade_lib.sh`):
+When `MOODLE_AUTOUPGRADE: 'true'` is enabled in `moodle-configmap` (`4-moodle-image-builder/base/opt/lib/03_moodle_autoupgrade.sh`):
 
 1. **Declarative State Reconciliation (`moodledata/.moodle-version-state`)**:
    - Every boot compares the desired release (`"${MOODLE_URL}|${MOODLE_SHA256}"` from the `ConfigMap`) against `moodledata/.moodle-version-state` (bootstrapped automatically from `version.php` on pre-existing installations).

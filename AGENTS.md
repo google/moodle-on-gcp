@@ -12,7 +12,7 @@ This file configures coding agents working on `google/moodle-on-gcp`.
 | Directory | Purpose | Key Files |
 | :--- | :--- | :--- |
 | `0-infra/` | GCP VPC, NAT, GKE (`autopilot` / `standard`), Cloud SQL, Filestore, Regional PD, Memorystore (`redis` & `redis-cluster`), Jumpbox, and lifecycle (`pause`/`resume`/`destroy`) scripts (`#!/bin/bash`, `set -eo pipefail`). | `0-infra/envs.sh`, `0-infra/infra-creation.sh`, `0-infra/infra-pause.sh`, `0-infra/infra-resume.sh`, `0-infra/infra-destroy.sh` |
-| `4-moodle-image-builder/` | Multi-stage Alpine `3.24` + PHP `8.3` + GNU `libiconv 1.18` (`preloadable_libiconv.so`) + Moodle `v5.2.5` + Moosh + `local_redislock` image, NGINX/PHP-FPM templates, declarative auto-upgrade library, and coordinated SemVer updater. | `4-moodle-image-builder/Dockerfile.nginx`, `4-moodle-image-builder/base/opt/setup_moodle.sh`, `4-moodle-image-builder/base/opt/moodle_autoupgrade_lib.sh`, `4-moodle-image-builder/scripts/update-moodle-semver.py` |
+| `4-moodle-image-builder/` | Multi-stage Alpine `3.24` + PHP `8.3` + GNU `libiconv 1.18` (`preloadable_libiconv.so`) + Moodle `v5.2.5` + Moosh + `local_redislock` image, NGINX/PHP-FPM templates, modular `/opt/lib/` startup libraries, and coordinated SemVer updater. | `4-moodle-image-builder/Dockerfile.nginx`, `4-moodle-image-builder/base/opt/setup_moodle.sh`, `4-moodle-image-builder/base/opt/lib/01_runtime_config.sh`..`05_redis_muc_and_cron.sh`, `4-moodle-image-builder/scripts/update-moodle-semver.py` |
 | `k8s/` | Canonical Kustomize Kubernetes manifests (`base/`, reusable `components/`, ready-to-use `overlays/`) and local overlay generator script. | `k8s/base/moodle-configmap.yaml`, `k8s/base/moodle-deployment.yaml`, `k8s/components/`, `k8s/overlays/`, `k8s/create-overlay.sh` |
 | `docs/` | Deployment, storage, Cloud CDN, SSL, Redis, benchmarking, and security guides. | `docs/repository-organization.md`, `docs/install-moodle-nginx.md` |
 | `tests/` | Automated syntax, Kustomize rendering, guardrail, behavioral CLI, and container smoke-test suite. | `tests/verify-scripts-and-configs.sh`, `tests/smoke-test-container-image.sh` |
@@ -34,8 +34,8 @@ Every automated agent **MUST** enforce these rules derived from the 110 inline r
 4. **Isolate Upload Pod PVC `subPath` Mounts**:
    - `k8s/base/moodle-deployment.yaml` mounts `subPath: moodleroot-instance1/etc/nginx` and `subPath: moodleroot-instance1/etc/php83`.
    - `k8s/components/uploads/moodle-deployment-uploads.yaml` **MUST** mount `subPath: moodleroot-instance1/etc/nginx-uploads` and `subPath: moodleroot-instance1/etc/php83-uploads` so `setup_moodle.sh`'s `sed -i` overrides (`UPLOAD_MAX_FILESIZE: "10G"`) do not overwrite `php.ini` / `nginx.conf` for the standard web pods on shared storage.
-5. **Keep Dynamic `sed -i` Overrides Immediately After `envsubst` in `setup_moodle.sh`**:
-   - In `4-moodle-image-builder/base/opt/setup_moodle.sh`, the `sed -i` overrides for `PHP_MEMORY_LIMIT`, `UPLOAD_MAX_FILESIZE`, `POST_MAX_SIZE`, `PHP_MAX_EXECUTION_TIME`, `PHP_MAX_INPUT_TIME`, `CLIENT_MAX_BODY_SIZE`, and `PHP_FPM_MAX_CHILDREN` must execute immediately after `envsubst`, before NGINX and PHP-FPM start.
+5. **Keep Dynamic `sed -i` Overrides Immediately After `envsubst` in `01_runtime_config.sh`**:
+   - In `4-moodle-image-builder/base/opt/lib/01_runtime_config.sh`, the `sed -i` overrides for `PHP_MEMORY_LIMIT`, `UPLOAD_MAX_FILESIZE`, `POST_MAX_SIZE`, `PHP_MAX_EXECUTION_TIME`, `PHP_MAX_INPUT_TIME`, `CLIENT_MAX_BODY_SIZE`, and `PHP_FPM_MAX_CHILDREN` must execute immediately after `envsubst`, before NGINX and PHP-FPM start.
 6. **Preserve Moodle 5.1+ `/public` Webroot (`MDL-83424`), Router (`r.php`), and Cloud CDN Headers**:
    - Keep Moodle 5.1+ `/public` auto-detection, `try_files` `/r.php` routing, `location ^~ /localcachedir/` & `location ^~ /dataroot/`, `fastcgi_hide_header Set-Cookie;` on public static loaders, and `Cache-Control: private, no-store, no-cache, must-revalidate` on `/pluginfile.php` & `/draftfile.php`.
 7. **Preserve NGINX & PHP-FPM Container Tuning & Guaranteed QoS**:
@@ -57,8 +57,8 @@ Always run these verification commands locally before committing or opening a PR
 # 1. Validate Bash syntax on all infrastructure & Kustomize overlay generator scripts
 bash -n 0-infra/*.sh 4-moodle-image-builder/build-nginx-based-image.sh k8s/create-overlay.sh
 
-# 2. Validate POSIX sh syntax on container entrypoint & build scripts
-sh -n 4-moodle-image-builder/scripts/*.sh 4-moodle-image-builder/base/opt/*.sh
+# 2. Validate POSIX sh syntax on container entrypoint, startup libraries & build scripts
+sh -n 4-moodle-image-builder/scripts/*.sh 4-moodle-image-builder/base/opt/*.sh 4-moodle-image-builder/base/opt/lib/*.sh
 
 # 3. Validate all Kustomize overlays render cleanly
 for overlay in k8s/base k8s/overlays/default k8s/overlays/regional-pd k8s/overlays/production-ha k8s/overlays/sample-pt-br; do
