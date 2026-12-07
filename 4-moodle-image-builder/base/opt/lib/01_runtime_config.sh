@@ -96,7 +96,21 @@ moodle_migrate_rootless_configs() {
   fi
 }
 
+moodle_check_rootless_pvc_writable() {
+  for p in /etc/nginx /etc/php83 /etc/nginx/nginx.conf /etc/php83/php-fpm.conf /etc/php83/php-fpm.d/moodle.conf; do
+    if [ -e "$p" ] && [ ! -w "$p" ]; then
+      echo "ERROR: Path '${p}' is not writable by uid=$(id -u) (likely a pre-existing root-owned PVC)." >&2
+      echo "Run the one-shot migration Job before rolling out the rootless image:" >&2
+      echo "  kubectl apply -f k8s/jobs/migrate-rootless-pvc.yaml" >&2
+      echo "See docs/security-recommendations.md for Filestore NFS and Regional PD upgrade steps." >&2
+      exit 1
+    fi
+  done
+}
+
 moodle_configure_nginx_and_php() {
+  moodle_check_rootless_pvc_writable
+
   echo "Checking if NGINX config files exist in persistent volume ..."
   if [ ! -f "/etc/nginx/nginx.conf" ]; then
     echo "NGINX config files not present; copying defaults from ${MOODLE_TEMPLATES_DIR}/etc/nginx ..."

@@ -18,15 +18,23 @@ Both `k8s/base/moodle-deployment.yaml` and `k8s/components/uploads/moodle-deploy
 
 ### Upgrading Pre-Existing Root-Owned Persistent Volumes
 
-New deployments automatically receive `GID 1000` ownership via `fsGroup: 1000`. On startup, `01_runtime_config.sh` automatically migrates pre-existing `/etc/nginx/nginx.conf`, `/etc/php83/php-fpm.conf`, and `/etc/php83/php-fpm.d/moodle.conf` files from `/var/run` to `/tmp/run`.
+New deployments automatically receive `GID 1000` ownership via `fsGroup: 1000`. On startup, `01_runtime_config.sh` automatically migrates pre-existing `/etc/nginx/nginx.conf`, `/etc/php83/php-fpm.conf`, and `/etc/php83/php-fpm.d/moodle.conf` files from `/var/run` to `/tmp/run` and fails fast with an actionable error if the PVC is not writable by UID `1000`.
 
-If you are upgrading a pre-existing **Filestore NFS** volume created by an older root-based image where files under `etc/nginx` or `etc/php83` were owned by `root:root` (`0644`), run a one-time ownership fix from your jumpbox before rolling out the rootless image:
+If you are upgrading a pre-existing **Filestore NFS** or **Regional PD** volume created by an older root-based image (where `etc/nginx` or `etc/php83` files are owned by `root:root 0644`), run the opt-in one-shot migration Job (`k8s/jobs/migrate-rootless-pvc.yaml`, which runs `/opt/migrate_rootless_pvc.sh` with minimal `CHOWN`/`DAC_OVERRIDE`/`FOWNER` capabilities and auto-deletes after 5 minutes — keeping `moodle-deployment` strictly `PodSecurity: restricted`):
 
 ```bash
-sudo chown -R 1000:1000 /mnt/filestore1/moodleroot-instance1/etc \
-  /mnt/filestore1/moodleroot-instance1/moodle \
-  /mnt/filestore1/moodleroot-instance1/moodledata
+# 1. For Regional PD (ReadWriteOnce) only, scale the deployment to 0 so the disk can attach to the Job:
+kubectl scale deployment/moodle-deployment -n moodle --replicas=0
+
+# 2. Update `image:` (and `claimName: pvc-regional-pd` if using Regional PD) in k8s/jobs/migrate-rootless-pvc.yaml, then run:
+kubectl apply -f k8s/jobs/migrate-rootless-pvc.yaml
+kubectl wait --for=condition=complete job/moodle-migrate-rootless-pvc -n moodle --timeout=600s
+kubectl logs job/moodle-migrate-rootless-pvc -n moodle
+
+# 3. Roll out the rootless image (and scale back to replicas=1 if using Regional PD).
 ```
+
+The Job adjusts ownership (`1000:1000`), preserves `config.php` (`0444`), migrates both standard (`etc/nginx`, `etc/php83`) and dedicated upload (`etc/nginx-uploads`, `etc/php83-uploads`) configs to `/tmp/run`, and seeds any missing Alpine PHP `conf.d` INIs (`apcu.ini`, `00_pdo.ini`, etc.).
 
 ---
 

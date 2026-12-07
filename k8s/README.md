@@ -15,6 +15,8 @@ k8s/
 │   ├── proxysql/                  # ProxySQL 2.7.1 connection multiplexer for high-concurrency MySQL workloads
 │   ├── ssl-redirect/              # Google-managed SSL certificate + FrontendConfig HTTP->HTTPS 301 redirect
 │   └── ingress-nginx/             # Optional OSS NGINX Ingress Controller alternative
+├── jobs/
+│   └── migrate-rootless-pvc.yaml  # Opt-in one-shot Job to migrate legacy root-owned PVCs (chown 1000:1000 + /tmp/run NGINX/PHP-FPM patches)
 └── overlays/
     ├── default/                   # base + storage-filestore + ssl-redirect
     ├── regional-pd/               # base + storage-regional-pd + ssl-redirect

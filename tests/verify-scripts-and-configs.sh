@@ -223,7 +223,63 @@ PHPEOF
   grep -q 'MOCK_PHP: .*/admin/cli/cron.php' "$CRON_TEST_DIR/moodledata/log/moodle_cron.log"
   grep -q 'MOCK_PHP: .*/admin/cli/adhoc_task.php --execute' "$CRON_TEST_DIR/moodledata/log/moodle_task.log"
 )
-echo "PASS: All read-replica, rootless config migration, and rootless cron worker edge cases verified."
+
+# Case G: One-shot migrate_rootless_pvc.sh migrates legacy configs, seeds missing INIs, and preserves config.php 0444
+(
+  PVC_TEST="$TMP_TEST_DIR/pvc_migrate_test"
+  ROOT_SUB="$PVC_TEST/moodleroot-instance1"
+  TMPL_DIR="$PVC_TEST/templates"
+  mkdir -p "$ROOT_SUB/etc/nginx" "$ROOT_SUB/etc/php83/php-fpm.d" "$ROOT_SUB/etc/php83/conf.d" \
+           "$ROOT_SUB/etc/nginx-uploads" "$ROOT_SUB/etc/php83-uploads/php-fpm.d" "$ROOT_SUB/etc/php83-uploads/conf.d" \
+           "$ROOT_SUB/moodle" "$ROOT_SUB/moodledata" "$TMPL_DIR/etc/php83/conf.d"
+  for pair in "etc/nginx etc/php83" "etc/nginx-uploads etc/php83-uploads"; do
+    set -- $pair
+    cat > "$ROOT_SUB/$1/nginx.conf" <<'EOF'
+pid /run/nginx.pid;
+user www www;
+      access_log on;
+fastcgi_pass unix:/var/run/php8.3-fpm-moodle.sock;
+EOF
+    cat > "$ROOT_SUB/$2/php-fpm.conf" <<'EOF'
+pid = run/php-fpm83.pid
+;error_log = log/php83/error.log
+EOF
+    cat > "$ROOT_SUB/$2/php-fpm.d/moodle.conf" <<'EOF'
+user = www
+group = www
+listen = /var/run/php8.3-fpm-moodle.sock
+EOF
+    echo "extension=mysqli" > "$ROOT_SUB/$2/conf.d/02_mysqli.ini"
+  done
+  echo "extension=apcu" > "$TMPL_DIR/etc/php83/conf.d/apcu.ini"
+  echo "extension=pdo" > "$TMPL_DIR/etc/php83/conf.d/00_pdo.ini"
+  echo "extension=pgsql" > "$TMPL_DIR/etc/php83/conf.d/00_pgsql.ini"
+  echo "<?php // cfg" > "$ROOT_SUB/moodle/config.php"
+  chmod 0644 "$ROOT_SUB/moodle/config.php"
+
+  PVC_MOUNT="$PVC_TEST" \
+    MOODLE_ROOT_PATH_NO_SLASH="moodleroot-instance1" \
+    MOODLE_TEMPLATES_DIR="$TMPL_DIR" \
+    sh "$REPO_ROOT/4-moodle-image-builder/base/opt/migrate_rootless_pvc.sh" >/dev/null
+
+  for pair in "etc/nginx etc/php83" "etc/nginx-uploads etc/php83-uploads"; do
+    set -- $pair
+    grep -q '^pid /tmp/run/nginx.pid;' "$ROOT_SUB/$1/nginx.conf"
+    grep -q 'access_log off;' "$ROOT_SUB/$1/nginx.conf"
+    grep -q 'unix:/tmp/run/php8.3-fpm-moodle.sock;' "$ROOT_SUB/$1/nginx.conf"
+    grep -q '^pid = /tmp/run/php-fpm83.pid' "$ROOT_SUB/$2/php-fpm.conf"
+    grep -q '^listen = /tmp/run/php8.3-fpm-moodle.sock' "$ROOT_SUB/$2/php-fpm.d/moodle.conf"
+    test -f "$ROOT_SUB/$2/conf.d/apcu.ini"
+    test -f "$ROOT_SUB/$2/conf.d/00_pdo.ini"
+    if [ -f "$ROOT_SUB/$2/conf.d/00_pgsql.ini" ]; then
+      echo "FAIL: migrate_rootless_pvc.sh must not seed pgsql INI on a mysqli PVC." >&2
+      exit 1
+    fi
+  done
+  [ "$(stat -c '%a' "$ROOT_SUB/moodle/config.php")" = "444" ]
+  test -f "$ROOT_SUB/moodledata/.rootless-migrated"
+)
+echo "PASS: All read-replica, rootless config migration, rootless cron worker, and PVC migration Job edge cases verified."
 
 echo "=== [4b/6] Unit-testing declarative MOODLE_AUTOUPGRADE reconciliation & double-checked locking ==="
 (
@@ -549,6 +605,9 @@ for lib_file in 01_runtime_config.sh 02_moodle_install.sh 03_moodle_autoupgrade.
 done
 # Rootless container & cron hardening guardrails
 test -f 4-moodle-image-builder/base/opt/moodle-cron-loop.sh
+test -f 4-moodle-image-builder/base/opt/migrate_rootless_pvc.sh
+test -f k8s/jobs/migrate-rootless-pvc.yaml
+grep -q 'ttlSecondsAfterFinished:' k8s/jobs/migrate-rootless-pvc.yaml
 grep -q '^USER 1000:1000$' 4-moodle-image-builder/Dockerfile.nginx
 grep -q 'chmod a-s' 4-moodle-image-builder/Dockerfile.nginx
 if grep -qE '^[[:space:]]*.*sudo' 4-moodle-image-builder/Dockerfile.nginx; then

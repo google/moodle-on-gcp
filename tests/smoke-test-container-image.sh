@@ -48,7 +48,7 @@ echo "[2/2] Smoke-testing ${IMAGE_TAG} (rootless + read-only rootfs + live probe
     echo "FAIL: sudo must not be installed in hardened rootless image" >&2
     exit 1
   fi
-  if [ -w /opt/setup_moodle.sh ] || [ -w /usr/local/bin/moosh ] || [ -w /usr/bin ]; then
+  if [ -w /opt/setup_moodle.sh ] || [ -w /opt/migrate_rootless_pvc.sh ] || [ -w /usr/local/bin/moosh ] || [ -w /usr/bin ]; then
     echo "FAIL: /opt, /usr/local/bin/moosh, and /usr/bin must be read-only to user www" >&2
     exit 1
   fi
@@ -99,7 +99,7 @@ echo "[2/2] Smoke-testing ${IMAGE_TAG} (rootless + read-only rootfs + live probe
   kill -QUIT "$(cat /tmp/run/php-fpm83.pid)"
   echo "PASS: live rootless php-fpm83 + nginx /healthz probe + graceful quit succeeded"
 
-  sh -n /opt/entrypoint.sh /opt/setup_moodle.sh /opt/moodle-cron-loop.sh /opt/lib/*.sh
+  sh -n /opt/entrypoint.sh /opt/setup_moodle.sh /opt/moodle-cron-loop.sh /opt/migrate_rootless_pvc.sh /opt/lib/*.sh
   for lib in 01_runtime_config.sh 02_moodle_install.sh 03_moodle_autoupgrade.sh 04_moosh_and_plugins.sh 05_redis_muc_and_cron.sh; do
     test -r "/opt/lib/${lib}"
   done
