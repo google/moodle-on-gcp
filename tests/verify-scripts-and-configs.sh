@@ -19,7 +19,7 @@ cd "$REPO_ROOT"
 
 echo "=== [1/6] Validating Bash & POSIX sh syntax across all scripts ==="
 bash -n 0-infra/*.sh 4-moodle-image-builder/build-nginx-based-image.sh k8s/create-overlay.sh
-sh -n 4-moodle-image-builder/scripts/*.sh 4-moodle-image-builder/base/opt/*.sh
+sh -n 4-moodle-image-builder/scripts/*.sh 4-moodle-image-builder/base/opt/*.sh 4-moodle-image-builder/base/opt/lib/*.sh
 echo "PASS: All shell scripts passed syntax validation."
 
 echo "=== [2/6] Validating all Kubernetes YAML manifests and Kustomize overlays ==="
@@ -65,38 +65,43 @@ else
   echo "SKIP: kubectl not found in PATH; skipping kubectl kustomize render checks."
 fi
 
-echo "=== [3/6] Verifying setup_moodle.sh & config.php.template security & performance invariants ==="
-SETUP_SCRIPT="4-moodle-image-builder/base/opt/setup_moodle.sh"
+echo "=== [3/6] Verifying setup_moodle.sh, opt/lib/*.sh & config.php.template security & performance invariants ==="
+SETUP_RUNTIME_LIB="4-moodle-image-builder/base/opt/lib/01_runtime_config.sh"
+SETUP_INSTALL_LIB="4-moodle-image-builder/base/opt/lib/02_moodle_install.sh"
+SETUP_AUTOUPG_LIB="4-moodle-image-builder/base/opt/lib/03_moodle_autoupgrade.sh"
+SETUP_MOOSH_LIB="4-moodle-image-builder/base/opt/lib/04_moosh_and_plugins.sh"
+SETUP_REDIS_CRON_LIB="4-moodle-image-builder/base/opt/lib/05_redis_muc_and_cron.sh"
 
 # 1. Verify least-privilege permissions (0755/0644 on MOODLE_PATH, 0750/0640 on MOODLE_DATAROOT_PATH) and '+' batching
-grep -q 'find "\$MOODLE_PATH" -type d -exec chmod 0755 {} +' "$SETUP_SCRIPT"
-grep -q 'find "\$MOODLE_DATAROOT_PATH" -type d -exec chmod 0750 {} +' "$SETUP_SCRIPT"
-grep -q 'find "\$MOODLE_PATH" -type f -exec chmod 0644 {} +' "$SETUP_SCRIPT"
-grep -q 'find "\$MOODLE_DATAROOT_PATH" -type f -exec chmod 0640 {} +' "$SETUP_SCRIPT"
+grep -q 'find "\$MOODLE_PATH" -type d -exec chmod 0755 {} +' "$SETUP_INSTALL_LIB"
+grep -q 'find "\$MOODLE_DATAROOT_PATH" -type d -exec chmod 0750 {} +' "$SETUP_INSTALL_LIB"
+grep -q 'find "\$MOODLE_PATH" -type f -exec chmod 0644 {} +' "$SETUP_INSTALL_LIB"
+grep -q 'find "\$MOODLE_DATAROOT_PATH" -type f -exec chmod 0640 {} +' "$SETUP_INSTALL_LIB"
 
 # 2. Verify DB_READ_REPLICA_PASSWORD is read via getenv() rather than interpolated in plaintext via sed
-if grep -q "\$DB_READ_REPLICA_PASSWORD'" "$SETUP_SCRIPT"; then
+if grep -q "\$DB_READ_REPLICA_PASSWORD'" "$SETUP_INSTALL_LIB"; then
   echo "FAIL: DB_READ_REPLICA_PASSWORD should not be interpolated as a raw string in sed." >&2
   exit 1
 fi
-grep -q "getenv('\\\\''DB_READ_REPLICA_PASSWORD'\\\\'')" "$SETUP_SCRIPT"
+grep -q "getenv('\\\\''DB_READ_REPLICA_PASSWORD'\\\\'')" "$SETUP_INSTALL_LIB"
 
 # 3. Verify SMTP_PASSWORD is not passed as a plaintext --set CLI argument
-if grep -q -- '--name=smtppass --set=' "$SETUP_SCRIPT"; then
+if grep -rq -- '--name=smtppass --set=' 4-moodle-image-builder/base/opt/; then
   echo "FAIL: SMTP_PASSWORD must not be passed via --set CLI argument." >&2
   exit 1
 fi
 
 # 4. Verify publicpaths.php port 8080 adjustment is active
-grep -q 'http:\\/\\/localhost:8080' "$SETUP_SCRIPT"
+grep -q 'http:\\/\\/localhost:8080' "$SETUP_INSTALL_LIB"
 
 # 5. Verify MOODLE_SHA256 and MOOSH_SHA256 checksum verification support
-grep -q 'MOODLE_SHA256' "$SETUP_SCRIPT"
-grep -q 'MOOSH_SHA256' "$SETUP_SCRIPT"
-grep -q 'sha256sum -c -' "$SETUP_SCRIPT"
+grep -q 'MOODLE_SHA256' "$SETUP_INSTALL_LIB"
+grep -q 'MOOSH_SHA256' "$SETUP_MOOSH_LIB"
+grep -q 'sha256sum -c -' "$SETUP_INSTALL_LIB"
+grep -q 'sha256sum -c -' "$SETUP_MOOSH_LIB"
 
 # 6. Verify config.php.bak cleanup and NGINX .bak / fpm-status ACL / X-Accel-Redirect (^~) / Cloud CDN yui_combo hardening
-grep -q 'rm -fv "\$MOODLE_PATH/config.php.bak"' "$SETUP_SCRIPT"
+grep -q 'rm -fv "\$MOODLE_PATH/config.php.bak"' "$SETUP_INSTALL_LIB"
 for nginx_cfg in 4-moodle-image-builder/base/etc/nginx/nginx.conf 4-moodle-image-builder/base/etc/nginx/nginx.conf-template; do
   grep -q '\\.bak\$)' "$nginx_cfg"
   grep -q 'location \^~ /localcachedir/' "$nginx_cfg"
@@ -110,12 +115,16 @@ done
 
 # 7. Verify local_redislock pre-autoloader file check in config.php.template and direct public/local extraction
 grep -q "is_readable(__DIR__ . '/public/local/redislock/classes/lock/redis_lock_factory.php')" 4-moodle-image-builder/config.php.template
-grep -q 'REDISLOCK_TARGET_DIR="\$MOODLE_PATH/public/local/redislock"' "$SETUP_SCRIPT"
-echo "PASS: setup_moodle.sh & config.php.template security & performance invariants verified."
+grep -q 'REDISLOCK_TARGET_DIR="\$MOODLE_PATH/public/local/redislock"' "$SETUP_MOOSH_LIB"
+echo "PASS: setup_moodle.sh, opt/lib/*.sh & config.php.template security & performance invariants verified."
 
-echo "=== [4/6] Unit-testing setup_moodle.sh read-replica & publicpaths edge cases ==="
+echo "=== [4/6] Unit-testing opt/lib/02_moodle_install.sh read-replica & 05_redis_muc_and_cron.sh edge cases ==="
 export TMP_TEST_DIR="$(mktemp -d)"
 trap 'rm -rfv "$TMP_TEST_DIR"' EXIT
+
+# Source the actual production helper from 02_moodle_install.sh (no duplicated test snippet)
+# shellcheck source=../4-moodle-image-builder/base/opt/lib/02_moodle_install.sh
+. "$REPO_ROOT/$SETUP_INSTALL_LIB"
 
 create_mock_config() {
   cat > "$1" <<'PHPEOF'
@@ -131,20 +140,9 @@ require_once(__DIR__ . '/lib/setup.php');
 PHPEOF
 }
 
-run_replica_snippet() {
-  local cfg_file="$1"
-  if [ -n "$DB_READ_REPLICA_HOST" ]; then
-    if [ -n "$DB_READ_REPLICA_USER" ] && [ -n "$DB_READ_REPLICA_PASSWORD" ] && [ -n "$DB_READ_REPLICA_PORT" ]; then
-      sed -i '/\$CFG->dboptions/a \ \ '\''readonly'\'' => [ '\''instance'\'' => [ '\''dbhost'\'' => getenv('\''DB_READ_REPLICA_HOST'\''), '\''dbport'\'' => getenv('\''DB_READ_REPLICA_PORT'\''), '\''dbuser'\'' => getenv('\''DB_READ_REPLICA_USER'\''), '\''dbpass'\'' => getenv('\''DB_READ_REPLICA_PASSWORD'\'') ] ],' "$cfg_file"
-    else
-      sed -i '/\$CFG->dboptions/a \ \ '\''readonly'\'' => [ '\''instance'\'' => [ getenv('\''DB_READ_REPLICA_HOST'\'') ] ],' "$cfg_file"
-    fi
-  fi
-}
-
 # Case A: No read replica configured
 create_mock_config "$TMP_TEST_DIR/config_none.php"
-DB_READ_REPLICA_HOST="" run_replica_snippet "$TMP_TEST_DIR/config_none.php"
+DB_READ_REPLICA_HOST="" DB_PERSIST="false" moodle_apply_read_replica_config "$TMP_TEST_DIR/config_none.php"
 if grep -q "readonly" "$TMP_TEST_DIR/config_none.php"; then
   echo "FAIL: readonly block added when DB_READ_REPLICA_HOST is empty." >&2
   exit 1
@@ -152,18 +150,27 @@ fi
 
 # Case B: Only DB_READ_REPLICA_HOST configured (missing user/password/port)
 create_mock_config "$TMP_TEST_DIR/config_host_only.php"
-DB_READ_REPLICA_HOST="10.0.0.5" DB_READ_REPLICA_USER="" DB_READ_REPLICA_PASSWORD="" DB_READ_REPLICA_PORT="" run_replica_snippet "$TMP_TEST_DIR/config_host_only.php"
+DB_READ_REPLICA_HOST="10.0.0.5" DB_READ_REPLICA_USER="" DB_READ_REPLICA_PASSWORD="" DB_READ_REPLICA_PORT="" moodle_apply_read_replica_config "$TMP_TEST_DIR/config_host_only.php"
 grep -q "'readonly' => \[ 'instance' => \[ getenv('DB_READ_REPLICA_HOST') \] \]," "$TMP_TEST_DIR/config_host_only.php"
 
-# Case C: Full read replica credentials with special characters in password (/, ', &)
+# Case C: Full read replica credentials with special characters in password (/, ', &) + DB_PERSIST=true
 create_mock_config "$TMP_TEST_DIR/config_full.php"
-DB_READ_REPLICA_HOST="10.0.0.6" DB_READ_REPLICA_USER="replica_user" DB_READ_REPLICA_PASSWORD="p@ss/w'ord&1" DB_READ_REPLICA_PORT="3306" run_replica_snippet "$TMP_TEST_DIR/config_full.php"
+DB_PERSIST="true" DB_READ_REPLICA_HOST="10.0.0.6" DB_READ_REPLICA_USER="replica_user" DB_READ_REPLICA_PASSWORD="p@ss/w'ord&1" DB_READ_REPLICA_PORT="3306" moodle_apply_read_replica_config "$TMP_TEST_DIR/config_full.php"
+grep -q "'dbpersist' => true," "$TMP_TEST_DIR/config_full.php"
 grep -q "getenv('DB_READ_REPLICA_PASSWORD')" "$TMP_TEST_DIR/config_full.php"
 if grep -q "p@ss" "$TMP_TEST_DIR/config_full.php"; then
   echo "FAIL: plaintext password leaked into config_full.php." >&2
   exit 1
 fi
-echo "PASS: All read-replica edge cases verified."
+
+# Case D: MOODLE_ENABLE_IN_POD_CRON=false skips writing root crontab cleanly
+(
+  # shellcheck source=../4-moodle-image-builder/base/opt/lib/05_redis_muc_and_cron.sh
+  . "$REPO_ROOT/$SETUP_REDIS_CRON_LIB"
+  CRON_MSG="$(MOODLE_ENABLE_IN_POD_CRON=false moodle_configure_cron)"
+  printf '%s\n' "$CRON_MSG" | grep -q 'Skipping in-pod crontab setup'
+)
+echo "PASS: All read-replica and in-pod cron toggle edge cases verified."
 
 echo "=== [4b/6] Unit-testing declarative MOODLE_AUTOUPGRADE reconciliation & double-checked locking ==="
 (
@@ -236,7 +243,7 @@ VER2EOF
   tar -czf "$TARBALL_525" -C "$AUTOUPG_TEST_DIR/fixtures" moodle-5.2.5
   SHA256_525="$(sha256sum "$TARBALL_525" | awk '{print $1}')"
 
-  . "$REPO_ROOT/4-moodle-image-builder/base/opt/moodle_autoupgrade_lib.sh"
+  . "$REPO_ROOT/4-moodle-image-builder/base/opt/lib/03_moodle_autoupgrade.sh"
 
   # 1. Steady-state bootstrap: disk=5.2.4 and MOODLE_URL=v5.2.4.tar.gz -> bootstraps state, 0 upgrades
   export MOODLE_URL="file://$AUTOUPG_TEST_DIR/fixtures/v5.2.4.tar.gz"
@@ -457,7 +464,7 @@ grep -q 'CLIENT_MAX_BODY_SIZE: "10G"' k8s/components/uploads/moodle-configmap-up
 grep -q 'sizeLimit: 15Gi' k8s/components/uploads/moodle-deployment-uploads.yaml
 grep -q '/webservice/upload.php' k8s/components/uploads/ingress-uploads-patch.yaml
 grep -q 'php83-pgsql php83-pdo_pgsql' 4-moodle-image-builder/Dockerfile.nginx
-grep -q '02_pgsql.ini' 4-moodle-image-builder/base/opt/setup_moodle.sh
+grep -q '02_pgsql.ini' 4-moodle-image-builder/base/opt/lib/01_runtime_config.sh
 grep -q 'POSTGRES_DATABASE_VERSION' 0-infra/envs.sh
 grep -q 'session_redis_serializer_use_igbinary = true' 4-moodle-image-builder/config.php.template
 grep -q "session_redis_compressor = 'zstd'" 4-moodle-image-builder/config.php.template
@@ -484,5 +491,7 @@ grep -q "MOODLE_AUTOUPGRADE: 'false'" k8s/base/moodle-configmap.yaml
 grep -q 'key: MOODLE_AUTOUPGRADE' k8s/base/moodle-deployment.yaml
 grep -q 'key: MOODLE_SHA256' k8s/base/moodle-deployment.yaml
 grep -q 'key: MOODLE_AUTOUPGRADE' k8s/components/uploads/moodle-deployment-uploads.yaml
-test -f 4-moodle-image-builder/base/opt/moodle_autoupgrade_lib.sh
+for lib_file in 01_runtime_config.sh 02_moodle_install.sh 03_moodle_autoupgrade.sh 04_moosh_and_plugins.sh 05_redis_muc_and_cron.sh; do
+  test -f "4-moodle-image-builder/base/opt/lib/${lib_file}"
+done
 echo "PASS: All repository guardrails verified."

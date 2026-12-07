@@ -77,5 +77,11 @@ echo "[2/2] Smoke-testing ${IMAGE_TAG}..."
   cp -R /root/etc/php83/* /etc/php83/
   envsubst "\$MOODLE_ROOT_PATH" < /etc/php83/php.ini-template > /etc/php83/php.ini
   php-fpm83 -t
+
+  sh -n /opt/entrypoint.sh /opt/setup_moodle.sh /opt/lib/*.sh
+  for lib in 01_runtime_config.sh 02_moodle_install.sh 03_moodle_autoupgrade.sh 04_moosh_and_plugins.sh 05_redis_muc_and_cron.sh; do
+    test -r "/opt/lib/${lib}"
+  done
+  echo "PASS: /opt/setup_moodle.sh and /opt/lib/*.sh present and syntactically valid"
   echo "PASS: container image smoke test completed"
 '

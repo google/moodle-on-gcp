@@ -14,6 +14,8 @@
 
 /opt/setup_moodle.sh
 
-/usr/sbin/crond
+if [ "${MOODLE_ENABLE_IN_POD_CRON:-true}" = "true" ]; then
+  /usr/sbin/crond
+fi
 /usr/sbin/php-fpm83
 /usr/sbin/nginx -g "daemon off;"
