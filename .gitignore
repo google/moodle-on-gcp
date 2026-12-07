@@ -1,5 +1,6 @@
 # ignore local files for some authors
 *-ernani.*
+k8s/overlays/local/
 
 # ignore local knowledge-graph and wiki indexes
 graphify-out/

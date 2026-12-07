@@ -10,18 +10,18 @@ gcloud container clusters get-credentials <GKE-NAME> \
     --project <PROJECT-ID>
 ```
 
-2. Create the PVC matching your chosen `STORAGE_TYPE` (`filestore` or `regional-pd`). Storage sizes (`$PVC_STORAGE_SIZE`, `$PVC_LIMIT_STORAGE_SIZE`, `$PD_DISK_SIZE`) are configured in `0-infra/envs.sh` and rendered by `5a-deployment-no-helm/create-config-files.sh`:
+2. Create the PVC matching your chosen `STORAGE_TYPE` (`filestore` or `regional-pd`). Storage sizes (`$PVC_STORAGE_SIZE`, `$PVC_LIMIT_STORAGE_SIZE`, `$PD_DISK_SIZE`) are configured in `0-infra/envs.sh` and rendered by `k8s/create-overlay.sh`:
 
 ### Option A: Cloud Filestore (`STORAGE_TYPE="filestore"`)
 
 ```bash
-kubectl apply -f 3-pvc/pvc-filestore.yaml
+kubectl apply -f k8s/components/storage-filestore/pvc-filestore.yaml
 ```
 
 ### Option B: Regional Replicated Persistent Disk (`STORAGE_TYPE="regional-pd"`)
 
 ```bash
-kubectl apply -f 3-pvc/pvc-regional-pd.yaml
+kubectl apply -f k8s/components/storage-regional-pd/pvc-regional-pd.yaml
 ```
 
 3. Verify that the PVC was created and is properly bound:

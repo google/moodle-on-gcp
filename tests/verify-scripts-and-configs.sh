@@ -18,24 +18,52 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
 
 echo "=== [1/6] Validating Bash & POSIX sh syntax across all scripts ==="
-bash -n 0-infra/*.sh 4-moodle-image-builder/build-nginx-based-image.sh 5a-deployment-no-helm/create-config-files.sh
+bash -n 0-infra/*.sh 4-moodle-image-builder/build-nginx-based-image.sh k8s/create-overlay.sh
 sh -n 4-moodle-image-builder/scripts/*.sh 4-moodle-image-builder/base/opt/*.sh
 echo "PASS: All shell scripts passed syntax validation."
 
-echo "=== [2/6] Validating all Kubernetes YAML manifests and templates ==="
+echo "=== [2/6] Validating all Kubernetes YAML manifests and Kustomize overlays ==="
 python3 - <<'PYEOF'
 import glob, yaml
 
 yaml_files = sorted(glob.glob("**/*.yaml", recursive=True))
 checked = 0
 for f in yaml_files:
-    if f.startswith("openwiki/") or f.startswith("graphify-out/") or "-ernani." in f:
+    if f.startswith("openwiki/") or f.startswith("graphify-out/") or f.startswith("k8s/overlays/local/") or "-ernani." in f:
         continue
     raw = open(f, encoding="utf-8").read().replace("<CERT-LIST>", "[moodle-managed-cert]")
     list(yaml.safe_load_all(raw))
     checked += 1
 print(f"PASS: Validated {checked} YAML files successfully.")
 PYEOF
+
+if command -v kubectl >/dev/null 2>&1; then
+  for overlay in k8s/base k8s/overlays/default k8s/overlays/regional-pd k8s/overlays/production-ha k8s/overlays/sample-pt-br; do
+    kubectl kustomize "$overlay" >/dev/null
+  done
+  # Verify Regional PD overlay removes HPA and forces single-replica RWO deployment
+  REG_PD_RENDERED="$(kubectl kustomize k8s/overlays/regional-pd)"
+  if printf '%s\n' "$REG_PD_RENDERED" | grep -q 'kind: HorizontalPodAutoscaler'; then
+    echo "FAIL: k8s/overlays/regional-pd must not render HorizontalPodAutoscaler (RWO storage)." >&2
+    exit 1
+  fi
+  printf '%s\n' "$REG_PD_RENDERED" | grep -q 'claimName: pvc-regional-pd'
+  printf '%s\n' "$REG_PD_RENDERED" | grep -q 'replicas: 1'
+
+  # Verify production-ha overlay wires uploads, ProxySQL, Ingress upload routes, and SSL redirect
+  PROD_HA_RENDERED="$(kubectl kustomize k8s/overlays/production-ha)"
+  printf '%s\n' "$PROD_HA_RENDERED" | grep -q 'name: moodle-deployment-uploads'
+  printf '%s\n' "$PROD_HA_RENDERED" | grep -q 'name: moodle-proxysql'
+  printf '%s\n' "$PROD_HA_RENDERED" | grep -q 'path: /webservice/upload.php'
+  printf '%s\n' "$PROD_HA_RENDERED" | grep -q 'moodle-google-managed-certificate'
+
+  # Verify sample-pt-br overlay applies pt_BR localization
+  PT_BR_RENDERED="$(kubectl kustomize k8s/overlays/sample-pt-br)"
+  printf '%s\n' "$PT_BR_RENDERED" | grep -q 'MOODLE_LANGUAGE: pt_BR'
+  echo "PASS: All Kustomize overlays rendered and verified with kubectl kustomize."
+else
+  echo "SKIP: kubectl not found in PATH; skipping kubectl kustomize render checks."
+fi
 
 echo "=== [3/6] Verifying setup_moodle.sh & config.php.template security & performance invariants ==="
 SETUP_SCRIPT="4-moodle-image-builder/base/opt/setup_moodle.sh"
@@ -368,28 +396,66 @@ PATH="$MOCK_ROOT/bin:$PATH" ENVS_FILE="$MOCK_ROOT/0-infra/envs.sh" bash "$MOCK_R
 grep -q "gcloud sql instances patch moodle-db-test --activation-policy=ALWAYS --project=test-moodle-proj --quiet" "$GCLOUD_LOG"
 grep -q "10.99.0.42" "$KUBECTL_LOG"
 grep -q "kubectl scale deployment moodle-deployment -n moodle --replicas=3" "$KUBECTL_LOG"
-echo "PASS: Behavioral CLI tests for build, cleanup, pause, and resume scripts verified."
+# 4. Test k8s/create-overlay.sh (Filestore + Uploads + custom MOODLE_ROOT_PATH_NO_SLASH, and Regional PD)
+cp -a "$REPO_ROOT/k8s" "$MOCK_ROOT/k8s"
+OVERLAY_FS="$MOCK_ROOT/k8s/overlays/test-filestore"
+ENVS_FILE="$MOCK_ROOT/0-infra/envs.sh" \
+  OUT_DIR="$OVERLAY_FS" \
+  STORAGE_TYPE="filestore" \
+  ENABLE_UPLOADS="true" \
+  ENABLE_PROXYSQL="true" \
+  MOODLE_ROOT_PATH_NO_SLASH="moodleroot-custom" \
+  ENABLE_SMTP="false" \
+  SMTP_PASSWORD="s'ec/ret&1" \
+  bash "$MOCK_ROOT/k8s/create-overlay.sh" >/dev/null
+test -f "$OVERLAY_FS/kustomization.yaml"
+[ "$(stat -c '%a' "$OVERLAY_FS/moodle-optional-secrets-patch.yaml")" = "600" ]
+grep -q "s''ec/ret&1" "$OVERLAY_FS/moodle-optional-secrets-patch.yaml"
+if command -v kubectl >/dev/null 2>&1; then
+  FS_OUT="$(kubectl kustomize "$OVERLAY_FS")"
+  printf '%s\n' "$FS_OUT" | grep -q 'mountPath: /moodleroot-custom/moodle'
+  printf '%s\n' "$FS_OUT" | grep -q 'subPath: moodleroot-custom/etc/nginx-uploads'
+  printf '%s\n' "$FS_OUT" | grep -q 'name: moodle-proxysql'
+fi
 
-echo "=== [6/6] Verifying repository guardrails (AGENTS.md & .jules/sentinel.md) ==="
+OVERLAY_RPD="$MOCK_ROOT/k8s/overlays/test-rpd"
+ENVS_FILE="$MOCK_ROOT/0-infra/envs.sh" \
+  OUT_DIR="$OVERLAY_RPD" \
+  STORAGE_TYPE="regional-pd" \
+  ENABLE_UPLOADS="false" \
+  ENABLE_SMTP="false" \
+  bash "$MOCK_ROOT/k8s/create-overlay.sh" >/dev/null
+if command -v kubectl >/dev/null 2>&1; then
+  RPD_OUT="$(kubectl kustomize "$OVERLAY_RPD")"
+  printf '%s\n' "$RPD_OUT" | grep -q 'claimName: pvc-regional-pd'
+  if printf '%s\n' "$RPD_OUT" | grep -q 'kind: HorizontalPodAutoscaler'; then
+    echo "FAIL: Generated regional-pd overlay must not include HorizontalPodAutoscaler." >&2
+    exit 1
+  fi
+fi
+echo "PASS: Behavioral CLI tests for build, cleanup, pause, resume, and k8s/create-overlay.sh verified."
+
+echo "=== [6/6] Verifying repository guardrails (AGENTS.md) ==="
 grep -q '"<YOUR-PROJECT-ID>"' 0-infra/envs.sh
 grep -q 'GKE_MODE="\${GKE_MODE:-autopilot}"' 0-infra/envs.sh
 grep -q 'clusters create-auto' 0-infra/infra-creation.sh
 test -x 0-infra/infra-destroy.sh
 test -x 0-infra/infra-pause.sh
 test -x 0-infra/infra-resume.sh
-grep -q 'topologySpreadConstraints:' 5a-deployment-no-helm/moodle-deployment-nginx.yaml
-grep -q 'topology.kubernetes.io/zone' 5a-deployment-no-helm/moodle-deployment-nginx.yaml
-grep -q "MOODLE_LANGUAGE: 'pt_BR'" 5a-deployment-no-helm/moodle-configmap-nginx-sample.yaml
-grep -q 'etc/nginx-uploads' 5a-deployment-no-helm/moodle-deployment-nginx-uploads.yaml
-grep -q 'etc/php83-uploads' 5a-deployment-no-helm/moodle-deployment-nginx-uploads.yaml
-test -f 5a-deployment-no-helm/moodle-optional-secrets.yaml
-grep -q 'name: moodle-optional-secrets' 5a-deployment-no-helm/moodle-deployment-nginx.yaml
-grep -q 'name: moodle-optional-secrets' 5a-deployment-no-helm/moodle-deployment-nginx-uploads.yaml
+test -x k8s/create-overlay.sh
+grep -q 'topologySpreadConstraints:' k8s/base/moodle-deployment.yaml
+grep -q 'topology.kubernetes.io/zone' k8s/base/moodle-deployment.yaml
+grep -q "MOODLE_LANGUAGE: 'pt_BR'" k8s/overlays/sample-pt-br/moodle-configmap-patch.yaml
+grep -q 'etc/nginx-uploads' k8s/components/uploads/moodle-deployment-uploads.yaml
+grep -q 'etc/php83-uploads' k8s/components/uploads/moodle-deployment-uploads.yaml
+test -f k8s/base/moodle-secrets.yaml
+grep -q 'name: moodle-optional-secrets' k8s/base/moodle-deployment.yaml
+grep -q 'name: moodle-optional-secrets' k8s/components/uploads/moodle-deployment-uploads.yaml
 grep -q 'fastcgi_request_buffering off;' 4-moodle-image-builder/base/etc/nginx/nginx.conf-template
-grep -q 'PHP_FPM_MAX_CHILDREN: "1"' 5a-deployment-no-helm/moodle-configmap-nginx-uploads.yaml
-grep -q 'CLIENT_MAX_BODY_SIZE: "10G"' 5a-deployment-no-helm/moodle-configmap-nginx-uploads.yaml
-grep -q 'sizeLimit: 15Gi' 5a-deployment-no-helm/moodle-deployment-nginx-uploads.yaml
-grep -q '/webservice/upload.php' 8-ingress/gce-ingress-external.yaml
+grep -q 'PHP_FPM_MAX_CHILDREN: "1"' k8s/components/uploads/moodle-configmap-uploads.yaml
+grep -q 'CLIENT_MAX_BODY_SIZE: "10G"' k8s/components/uploads/moodle-configmap-uploads.yaml
+grep -q 'sizeLimit: 15Gi' k8s/components/uploads/moodle-deployment-uploads.yaml
+grep -q '/webservice/upload.php' k8s/components/uploads/ingress-uploads-patch.yaml
 grep -q 'php83-pgsql php83-pdo_pgsql' 4-moodle-image-builder/Dockerfile.nginx
 grep -q '02_pgsql.ini' 4-moodle-image-builder/base/opt/setup_moodle.sh
 grep -q 'POSTGRES_DATABASE_VERSION' 0-infra/envs.sh
@@ -398,13 +464,13 @@ grep -q "session_redis_compressor = 'zstd'" 4-moodle-image-builder/config.php.te
 grep -q 'routerconfigured = true' 4-moodle-image-builder/config.php.template
 grep -q 'try_files \$uri \$uri/ /r.php;' 4-moodle-image-builder/base/etc/nginx/nginx.conf-template
 grep -q 'try_files \$fastcgi_script_name /r.php;' 4-moodle-image-builder/base/etc/nginx/nginx.conf-template
-test -f 5a-deployment-no-helm/moodle-proxysql.yaml
-grep -q 'multiplexing=true' 5a-deployment-no-helm/moodle-proxysql.yaml
-grep -q 'startupProbe:' 5a-deployment-no-helm/moodle-deployment-nginx.yaml
-grep -q 'readinessProbe:' 5a-deployment-no-helm/moodle-deployment-nginx.yaml
-grep -q 'livenessProbe:' 5a-deployment-no-helm/moodle-deployment-nginx.yaml
-grep -q 'maxUnavailable: 0' 5a-deployment-no-helm/moodle-deployment-nginx.yaml
-grep -q 'startupProbe:' 5a-deployment-no-helm/moodle-deployment-nginx-uploads.yaml
+test -f k8s/components/proxysql/moodle-proxysql.yaml
+grep -q 'multiplexing=true' k8s/components/proxysql/moodle-proxysql.yaml
+grep -q 'startupProbe:' k8s/base/moodle-deployment.yaml
+grep -q 'readinessProbe:' k8s/base/moodle-deployment.yaml
+grep -q 'livenessProbe:' k8s/base/moodle-deployment.yaml
+grep -q 'maxUnavailable: 0' k8s/base/moodle-deployment.yaml
+grep -q 'startupProbe:' k8s/components/uploads/moodle-deployment-uploads.yaml
 test -f .github/dependabot.yml
 test -f .github/workflows/moodle-semver-updater.yml
 python3 4-moodle-image-builder/scripts/update-moodle-semver.py --dry-run >/dev/null
@@ -414,9 +480,9 @@ grep -q 'dependency-name: "alpine"' .github/dependabot.yml
 grep -q 'MOODLE_UPDATER_TOKEN' .github/workflows/moodle-semver-updater.yml
 grep -q './tests/smoke-test-container-image.sh' .github/workflows/moodle-semver-updater.yml
 bash -n tests/smoke-test-container-image.sh
-grep -q "MOODLE_AUTOUPGRADE: 'false'" 5a-deployment-no-helm/moodle-configmap-nginx.yaml
-grep -q "MOODLE_AUTOUPGRADE: 'false'" 5a-deployment-no-helm/moodle-configmap-nginx-uploads.yaml
-grep -q 'key: MOODLE_AUTOUPGRADE' 5a-deployment-no-helm/moodle-deployment-nginx.yaml
-grep -q 'key: MOODLE_SHA256' 5a-deployment-no-helm/moodle-deployment-nginx.yaml
+grep -q "MOODLE_AUTOUPGRADE: 'false'" k8s/base/moodle-configmap.yaml
+grep -q 'key: MOODLE_AUTOUPGRADE' k8s/base/moodle-deployment.yaml
+grep -q 'key: MOODLE_SHA256' k8s/base/moodle-deployment.yaml
+grep -q 'key: MOODLE_AUTOUPGRADE' k8s/components/uploads/moodle-deployment-uploads.yaml
 test -f 4-moodle-image-builder/base/opt/moodle_autoupgrade_lib.sh
 echo "PASS: All repository guardrails verified."

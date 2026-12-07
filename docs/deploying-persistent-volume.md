@@ -14,7 +14,7 @@ gcloud container clusters get-credentials <GKE-NAME> \
 
 ### Option A: Cloud Filestore (`STORAGE_TYPE="filestore"`)
 
-Update the `server` property under `nfs` in `1-pv/pv-filestore.yaml` (or set `FILESTORE_IP` in `0-infra/envs.sh` and run `5a-deployment-no-helm/create-config-files.sh` to populate both `server` and `capacity.storage` from `$PV_STORAGE_SIZE`):
+Update the `server` property under `nfs` in `k8s/components/storage-filestore/pv-filestore.yaml` (or set `FILESTORE_IP` in `0-infra/envs.sh` and run `k8s/create-overlay.sh` to populate both `server` and `capacity.storage` from `$PV_STORAGE_SIZE`):
 
 ```yaml
 nfs:
@@ -25,18 +25,18 @@ nfs:
 Apply the Filestore PV:
 
 ```bash
-kubectl apply -f 1-pv/pv-filestore.yaml
+kubectl apply -f k8s/components/storage-filestore/pv-filestore.yaml
 ```
 
 ### Option B: Regional Replicated Persistent Disk (`STORAGE_TYPE="regional-pd"`)
 
-Ensure `<YOUR-PROJECT-ID>`, `<YOUR-REGION>`, `<YOUR-ZONE>`, and `<YOUR-REPLICA-ZONE>` are populated in `1-pv/pv-regional-pd.yaml` (automatically rendered when you run `5a-deployment-no-helm/create-config-files.sh`), then apply:
+Ensure `<YOUR-PROJECT-ID>`, `<YOUR-REGION>`, `<YOUR-ZONE>`, and `<YOUR-REPLICA-ZONE>` are populated in `k8s/components/storage-regional-pd/pv-regional-pd.yaml` (automatically rendered when you run `k8s/create-overlay.sh`), then apply:
 
 ```bash
-kubectl apply -f 1-pv/pv-regional-pd.yaml
+kubectl apply -f k8s/components/storage-regional-pd/pv-regional-pd.yaml
 ```
 
-*(Alternatively, for dynamic Regional PD provisioning via GKE CSI driver, apply `kubectl apply -f 1-pv/storageclass-regional-pd.yaml`.)*
+*(Alternatively, for dynamic Regional PD provisioning via GKE CSI driver, apply `kubectl apply -f k8s/components/storage-regional-pd/storageclass-regional-pd.yaml`.)*
 
 3. Verify that the Persistent Volume was created:
 

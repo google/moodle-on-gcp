@@ -43,7 +43,7 @@ import uuid
 from typing import Callable
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
-CONFIGMAP_SAMPLE = REPO_ROOT / "5a-deployment-no-helm/moodle-configmap-nginx.yaml"
+CONFIGMAP_SAMPLE = REPO_ROOT / "k8s/base/moodle-configmap.yaml"
 DOCKERFILE = REPO_ROOT / "4-moodle-image-builder/Dockerfile.nginx"
 APK_SOURCES = [
     DOCKERFILE,
@@ -62,11 +62,7 @@ ALPINE_ARCH = "x86_64"
 ALPINE_REPORTED_PACKAGES = ("php83", "nginx", "gnu-libiconv-libs")
 
 MOODLE_TARGET_FILES = [
-    "5a-deployment-no-helm/moodle-configmap-nginx.yaml",
-    "5a-deployment-no-helm/moodle-configmap-nginx-sample.yaml",
-    "5a-deployment-no-helm/moodle-configmap-nginx-uploads.yaml",
-    "5a-deployment-no-helm/deployment-templates/moodle-configmap-nginx-template.yaml",
-    "5a-deployment-no-helm/deployment-templates/moodle-configmap-nginx-uploads-template.yaml",
+    "k8s/base/moodle-configmap.yaml",
     "AGENTS.md",
     "docs/repository-organization.md",
 ]

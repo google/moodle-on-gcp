@@ -13,8 +13,8 @@ gcloud container clusters get-credentials <GKE-NAME> \
 2. Create the backend configurations in GKE (both the primary Cloud CDN-enabled `ingress-backendconfig` and the dedicated long-timeout `ingress-backendconfig-uploads` for file uploads):
 
 ```bash
-kubectl apply -f 6-backendconfig/ingress-backendconfig-nginx.yaml
-kubectl apply -f 6-backendconfig/ingress-backendconfig-nginx-uploads.yaml
+kubectl apply -f k8s/base/backendconfig.yaml
+kubectl apply -f k8s/components/uploads/backendconfig-uploads.yaml
 ```
 
 For full details on how Cloud CDN is configured with Moodle (`USE_ORIGIN_HEADERS`, `slasharguments`, `Set-Cookie` stripping on public versioned assets, and private cache bypass on `/pluginfile.php`), see [Configuring Cloud CDN and Dedicated Upload Pods](configuring-cloud-cdn.md).

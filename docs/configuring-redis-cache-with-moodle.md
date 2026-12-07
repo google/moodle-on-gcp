@@ -1,6 +1,6 @@
 # Configuring Redis Cache with Moodle
 
-**TLDR**: When deploying the NGINX-based Moodle image, Redis session handling, application caching, and lock configuration are automatically configured during the first run via `setup_moodle.sh` using the environment variables defined in `moodle-configmap-nginx.yaml`.
+**TLDR**: When deploying the NGINX-based Moodle image, Redis session handling, application caching, and lock configuration are automatically configured during the first run via `setup_moodle.sh` using the environment variables defined in `k8s/base/moodle-configmap.yaml`.
 
 This document serves as a reference for understanding or manually adjusting the Redis configuration in `config.php`, Moodle UI, or via the Moodle CLI.
 
