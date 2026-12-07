@@ -122,6 +122,11 @@ ENV HOME='/tmp/home' \
     PHP_POST_MAX_SIZE='' \
     NGINX_CLIENT_MAX_BODY_SIZE=''
 
+# Seed template conf.d with all Alpine-installed PHP extension INIs first so a fresh
+# empty PVC subPath over /etc/php83 always retains every compiled extension (apcu, pdo, pgsql, etc.).
+RUN mkdir -p /usr/share/moodle/templates/etc/php83/conf.d \
+    && cp -a /etc/php83/conf.d/* /usr/share/moodle/templates/etc/php83/conf.d/
+
 COPY --chown=root:root ["./base/opt", "/opt"]
 COPY --chown=root:root ["./base/etc", "/usr/share/moodle/templates/etc"]
 COPY --chown=root:root ["./config.php.template", "/usr/share/moodle/templates/config.php.template"]

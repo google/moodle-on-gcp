@@ -20,10 +20,12 @@
 #   ./tests/smoke-test-container-image.sh
 #   CONTAINER_CLI=podman ./tests/smoke-test-container-image.sh
 #
-# Checks: rootless UID 1000 execution, absence of sudo/SUID, immutable /opt,
+# Checks: rootless UID 1000 execution, read-only rootfs with fresh empty PVC
+# mounts over /etc/nginx and /etc/php83, absence of sudo/SUID, immutable /opt,
 # Alpine release, PHP 8.3 CLI + every extension Moodle needs, GNU libiconv
 # //TRANSLIT preload, rootless NGINX (`nginx -e stderr -t`), PHP-FPM
-# (`php-fpm83 -t`), and POSIX sh syntax across /opt/*.sh and /opt/lib/*.sh.
+# (`php-fpm83 -t`), live /tmp/run socket + :8080/healthz probe, graceful
+# `nginx -e stderr -s quit`, and POSIX sh syntax across /opt/*.sh and /opt/lib/*.sh.
 set -euo pipefail
 
 CONTAINER_CLI="${CONTAINER_CLI:-docker}"
@@ -34,9 +36,10 @@ BUILD_CONTEXT="${REPO_ROOT}/4-moodle-image-builder"
 echo "[1/2] Building ${IMAGE_TAG} from ${BUILD_CONTEXT}/Dockerfile.nginx with ${CONTAINER_CLI}..."
 "${CONTAINER_CLI}" build -f "${BUILD_CONTEXT}/Dockerfile.nginx" -t "${IMAGE_TAG}" "${BUILD_CONTEXT}"
 
-echo "[2/2] Smoke-testing ${IMAGE_TAG} (rootless + read-only rootfs)..."
+echo "[2/2] Smoke-testing ${IMAGE_TAG} (rootless + read-only rootfs + live probes)..."
 # shellcheck disable=SC2016 # the script below is expanded inside the container
-"${CONTAINER_CLI}" run --rm --read-only --tmpfs /tmp --tmpfs /etc/nginx --tmpfs /etc/php83 \
+"${CONTAINER_CLI}" run --rm --read-only --cap-drop=ALL --security-opt=no-new-privileges:true \
+  --tmpfs /tmp:uid=1000,gid=1000 --tmpfs /etc/nginx:uid=1000,gid=1000 --tmpfs /etc/php83:uid=1000,gid=1000 \
   --entrypoint /bin/sh "${IMAGE_TAG}" -c '
   set -eu
   echo "Alpine $(cat /etc/alpine-release) | uid=$(id -u) gid=$(id -g)"
@@ -45,11 +48,19 @@ echo "[2/2] Smoke-testing ${IMAGE_TAG} (rootless + read-only rootfs)..."
     echo "FAIL: sudo must not be installed in hardened rootless image" >&2
     exit 1
   fi
-  if [ -w /opt/setup_moodle.sh ] || [ -w /usr/local/bin/moosh ]; then
-    echo "FAIL: /opt/setup_moodle.sh and /usr/local/bin/moosh must be read-only to user www" >&2
+  if [ -w /opt/setup_moodle.sh ] || [ -w /usr/local/bin/moosh ] || [ -w /usr/bin ]; then
+    echo "FAIL: /opt, /usr/local/bin/moosh, and /usr/bin must be read-only to user www" >&2
     exit 1
   fi
-  echo "PASS: rootless UID 1000, no sudo, immutable /opt & /usr/local/bin/moosh"
+  echo "PASS: rootless UID 1000, cap-drop ALL, read-only rootfs, no sudo, immutable /opt"
+
+  # Simulate fresh empty PVC mounts over /etc/nginx and /etc/php83 (just like setup_moodle.sh)
+  mkdir -p /tmp/run /tmp/nginx/client_temp /tmp/nginx/proxy_temp /tmp/nginx/fastcgi_temp \
+           /tmp/nginx/uwsgi_temp /tmp/nginx/scgi_temp /tmp/clamav /tmp/home /tmp/composer
+  cp -R /usr/share/moodle/templates/etc/nginx/* /etc/nginx/
+  envsubst "\$MOODLE_ROOT_PATH" < /etc/nginx/nginx.conf-template > /etc/nginx/nginx.conf
+  cp -R /usr/share/moodle/templates/etc/php83/* /etc/php83/
+  envsubst "\$MOODLE_ROOT_PATH" < /etc/php83/php.ini-template > /etc/php83/php.ini
 
   php -v | head -n 1
   nginx -v 2>&1
@@ -63,20 +74,30 @@ echo "[2/2] Smoke-testing ${IMAGE_TAG} (rootless + read-only rootfs)..."
       exit 1
     fi
   done
-  echo "PASS: all required PHP extensions are loaded"
+  echo "PASS: all required PHP extensions loaded from fresh /etc/php83 PVC copy"
 
   php -r "exit(iconv(\"UTF-8\", \"ASCII//TRANSLIT\", \"Olá\") === false ? 1 : 0);"
   echo "PASS: GNU libiconv //TRANSLIT preload works"
 
-  mkdir -p /tmp/run /tmp/nginx/client_temp /tmp/nginx/proxy_temp /tmp/nginx/fastcgi_temp \
-           /tmp/nginx/uwsgi_temp /tmp/nginx/scgi_temp /tmp/clamav /tmp/home /tmp/composer
-  cp -R /usr/share/moodle/templates/etc/nginx/* /etc/nginx/
-  envsubst "\$MOODLE_ROOT_PATH" < /etc/nginx/nginx.conf-template > /etc/nginx/nginx.conf
   nginx -e stderr -t
-
-  cp -R /usr/share/moodle/templates/etc/php83/* /etc/php83/
-  envsubst "\$MOODLE_ROOT_PATH" < /etc/php83/php.ini-template > /etc/php83/php.ini
   php-fpm83 -t --fpm-config /etc/php83/php-fpm.conf
+
+  # Start php-fpm83 and nginx live inside the sealed rootless container and run the K8s readinessProbe
+  /usr/sbin/php-fpm83 --fpm-config /etc/php83/php-fpm.conf
+  /usr/sbin/nginx -e stderr -g "daemon off;" &
+  NGINX_PID=$!
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    if [ -S /tmp/run/php8.3-fpm-moodle.sock ] && curl -fs http://127.0.0.1:8080/healthz | grep -q "Healthy"; then
+      break
+    fi
+    sleep 0.5
+  done
+  test -S /tmp/run/php8.3-fpm-moodle.sock
+  curl -fs http://127.0.0.1:8080/healthz | grep -q "Healthy"
+  /usr/sbin/nginx -e stderr -s quit
+  wait "$NGINX_PID"
+  kill -QUIT "$(cat /tmp/run/php-fpm83.pid)"
+  echo "PASS: live rootless php-fpm83 + nginx /healthz probe + graceful quit succeeded"
 
   sh -n /opt/entrypoint.sh /opt/setup_moodle.sh /opt/moodle-cron-loop.sh /opt/lib/*.sh
   for lib in 01_runtime_config.sh 02_moodle_install.sh 03_moodle_autoupgrade.sh 04_moosh_and_plugins.sh 05_redis_muc_and_cron.sh; do
