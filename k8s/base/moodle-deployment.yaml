@@ -35,6 +35,14 @@ spec:
         app.kubernetes.io/name: moodle
     spec:
       terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
       nodeSelector:
         kubernetes.io/os: linux
         # cloud.google.com/compute-class: "Balanced"
@@ -63,6 +71,12 @@ spec:
       - name: moodle
         image: <YOUR-GCP-REGION>-docker.pkg.dev/<YOUR-PROJECT-ID>/<YOUR-ARTIFACT-REGISTRY-NAME>/<IMAGE-NAME>:<TAG>
         imagePullPolicy: IfNotPresent
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
         ports:
         - name: moodle-port
           containerPort: 8080
@@ -93,6 +107,18 @@ spec:
             configMapKeyRef:
               name: moodle-configmap
               key: MOODLE_AUTOUPGRADE
+              optional: true
+        - name: MOODLE_ENABLE_IN_POD_CRON
+          valueFrom:
+            configMapKeyRef:
+              name: moodle-configmap
+              key: MOODLE_ENABLE_IN_POD_CRON
+              optional: true
+        - name: MOODLE_CRON_INTERVAL
+          valueFrom:
+            configMapKeyRef:
+              name: moodle-configmap
+              key: MOODLE_CRON_INTERVAL
               optional: true
         - name: MOOSH_URL
           valueFrom:
@@ -304,7 +330,7 @@ spec:
         # Zero-DB-load probes:
         # 1. startupProbe waits up to 10 minutes (120 * 5s) while /opt/setup_moodle.sh completes first-install or upgrade
         #    before nginx starts listening on port 8080, releasing normal steady-state pods within ~5s.
-        # 2. readinessProbe verifies BOTH that the PHP-FPM 8.3 Unix socket (/var/run/php8.3-fpm-moodle.sock) is active
+        # 2. readinessProbe verifies BOTH that the PHP-FPM 8.3 Unix socket (/tmp/run/php8.3-fpm-moodle.sock) is active
         #    AND that NGINX responds 200 on :8080/healthz without executing Moodle DB/Redis queries.
         # 3. livenessProbe checks NGINX responsiveness on :8080/healthz without restarting pods during DB latency spikes.
         startupProbe:
@@ -321,7 +347,7 @@ spec:
             command:
             - /bin/sh
             - -c
-            - test -S /var/run/php8.3-fpm-moodle.sock && curl -fs http://127.0.0.1:8080/healthz >/dev/null
+            - test -S /tmp/run/php8.3-fpm-moodle.sock && curl -fs http://127.0.0.1:8080/healthz >/dev/null
           periodSeconds: 5
           timeoutSeconds: 3
           successThreshold: 1
@@ -340,7 +366,7 @@ spec:
               command:
               - /bin/sh
               - -c
-              - sleep 5 && /usr/sbin/nginx -s quit
+              - sleep 5 && /usr/sbin/nginx -e stderr -s quit
         resources:
           limits:
             cpu: 1000m

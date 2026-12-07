@@ -256,10 +256,12 @@ moodle_reconcile_autoupgrade() {
       return 1
     fi
 
-    chown -R www:www "$stage_dir" 2>/dev/null || true
+    if [ "$(id -u)" -eq 0 ]; then
+      chown -R www:www "$stage_dir" 2>/dev/null || true
+    fi
     if [ -f "$stage_dir/composer.json" ] && [ ! -f "$stage_dir/vendor/autoload.php" ]; then
       echo "Installing Moodle Composer dependencies in staging tree ..."
-      if ! sudo -u www composer install --no-dev --classmap-authoritative --no-interaction --working-dir="$stage_dir"; then
+      if ! composer install --no-dev --classmap-authoritative --no-interaction --working-dir="$stage_dir"; then
         echo "ERROR: Composer install failed in staging tree '$stage_dir'!" >&2
         rm -rfv "$stage_dir" "$lock_dir"
         trap - INT TERM
@@ -278,42 +280,44 @@ moodle_reconcile_autoupgrade() {
     if [ -f "$stage_dir/config.php" ]; then
       chmod 0444 "$stage_dir/config.php"
     fi
-    chown -R www:www "$stage_dir" 2>/dev/null || true
+    if [ "$(id -u)" -eq 0 ]; then
+      chown -R www:www "$stage_dir" 2>/dev/null || true
+    fi
 
     echo "Enabling Moodle maintenance mode and swapping staged core tree ..."
-    sudo -u www php83 -d max_input_vars=10000 "$MOODLE_PATH/admin/cli/maintenance.php" --enable || true
+    php83 -d max_input_vars=10000 "$MOODLE_PATH/admin/cli/maintenance.php" --enable || true
     if ! moodle_swap_staged_tree "$stage_dir"; then
-      sudo -u www php83 -d max_input_vars=10000 "$MOODLE_PATH/admin/cli/maintenance.php" --disable || true
+      php83 -d max_input_vars=10000 "$MOODLE_PATH/admin/cli/maintenance.php" --disable || true
       rm -rfv "$lock_dir"
       trap - INT TERM
       return 1
     fi
-    if ! sudo -u www php83 -d max_input_vars=10000 "$MOODLE_PATH/admin/cli/upgrade.php" --non-interactive --allow-unstable; then
+    if ! php83 -d max_input_vars=10000 "$MOODLE_PATH/admin/cli/upgrade.php" --non-interactive --allow-unstable; then
       echo "ERROR: Moodle CLI upgrade.php failed!" >&2
       rm -rfv "$lock_dir"
       trap - INT TERM
       return 1
     fi
-    sudo -u www php83 -d max_input_vars=10000 "$MOODLE_PATH/admin/cli/build_theme_css.php" --themes=boost || true
-    sudo -u www php83 -d max_input_vars=10000 "$MOODLE_PATH/admin/cli/maintenance.php" --disable
+    php83 -d max_input_vars=10000 "$MOODLE_PATH/admin/cli/build_theme_css.php" --themes=boost || true
+    php83 -d max_input_vars=10000 "$MOODLE_PATH/admin/cli/maintenance.php" --disable
     moodle_write_version_state
     echo "Moodle core successfully upgraded and recorded in .moodle-version-state."
   else
     echo "Running one-shot .moodle-autoupgrade database/plugin upgrade ..."
     if [ -f "$MOODLE_PATH/composer.json" ] && [ ! -f "$MOODLE_PATH/vendor/autoload.php" ]; then
-      if ! sudo -u www composer install --no-dev --classmap-authoritative --no-interaction --working-dir="$MOODLE_PATH"; then
+      if ! composer install --no-dev --classmap-authoritative --no-interaction --working-dir="$MOODLE_PATH"; then
         rm -rfv "$lock_dir"
         trap - INT TERM
         return 1
       fi
     fi
-    sudo -u www php83 -d max_input_vars=10000 "$MOODLE_PATH/admin/cli/maintenance.php" --enable
-    if ! sudo -u www php83 -d max_input_vars=10000 "$MOODLE_PATH/admin/cli/upgrade.php" --non-interactive --allow-unstable; then
+    php83 -d max_input_vars=10000 "$MOODLE_PATH/admin/cli/maintenance.php" --enable
+    if ! php83 -d max_input_vars=10000 "$MOODLE_PATH/admin/cli/upgrade.php" --non-interactive --allow-unstable; then
       rm -rfv "$lock_dir"
       trap - INT TERM
       return 1
     fi
-    sudo -u www php83 -d max_input_vars=10000 "$MOODLE_PATH/admin/cli/maintenance.php" --disable
+    php83 -d max_input_vars=10000 "$MOODLE_PATH/admin/cli/maintenance.php" --disable
   fi
 
   if [ -f "$MOODLE_DATAROOT_PATH/.moodle-autoupgrade" ]; then

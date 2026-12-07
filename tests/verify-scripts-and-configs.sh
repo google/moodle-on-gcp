@@ -163,14 +163,67 @@ if grep -q "p@ss" "$TMP_TEST_DIR/config_full.php"; then
   exit 1
 fi
 
-# Case D: MOODLE_ENABLE_IN_POD_CRON=false skips writing root crontab cleanly
+# Case D: MOODLE_ENABLE_IN_POD_CRON=false skips rootless cron startup cleanly
 (
   # shellcheck source=../4-moodle-image-builder/base/opt/lib/05_redis_muc_and_cron.sh
   . "$REPO_ROOT/$SETUP_REDIS_CRON_LIB"
   CRON_MSG="$(MOODLE_ENABLE_IN_POD_CRON=false moodle_configure_cron)"
-  printf '%s\n' "$CRON_MSG" | grep -q 'Skipping in-pod crontab setup'
+  printf '%s\n' "$CRON_MSG" | grep -q 'In-pod rootless Moodle cron worker disabled'
 )
-echo "PASS: All read-replica and in-pod cron toggle edge cases verified."
+
+# Case E: moodle_migrate_rootless_configs updates legacy root PVC NGINX & PHP-FPM configs
+(
+  # shellcheck source=../4-moodle-image-builder/base/opt/lib/01_runtime_config.sh
+  . "$REPO_ROOT/$SETUP_RUNTIME_LIB"
+  MIG_DIR="$TMP_TEST_DIR/rootless_mig"
+  mkdir -p "$MIG_DIR"
+  cat > "$MIG_DIR/nginx.conf" <<'EOF'
+pid /run/nginx.pid;
+user www www;
+fastcgi_pass unix:/var/run/php8.3-fpm-moodle.sock;
+EOF
+  cat > "$MIG_DIR/php-fpm.conf" <<'EOF'
+pid = run/php-fpm83.pid
+;error_log = log/php83/error.log
+EOF
+  cat > "$MIG_DIR/moodle.conf" <<'EOF'
+user = www
+group = www
+listen = /var/run/php8.3-fpm-moodle.sock
+listen.owner = www
+listen.group = www
+EOF
+  moodle_migrate_rootless_configs "$MIG_DIR/nginx.conf" "$MIG_DIR/php-fpm.conf" "$MIG_DIR/moodle.conf"
+  grep -q '^pid /tmp/run/nginx.pid;' "$MIG_DIR/nginx.conf"
+  grep -q '^# user www www;' "$MIG_DIR/nginx.conf"
+  grep -q 'unix:/tmp/run/php8.3-fpm-moodle.sock;' "$MIG_DIR/nginx.conf"
+  grep -q '^pid = /tmp/run/php-fpm83.pid' "$MIG_DIR/php-fpm.conf"
+  grep -q '^error_log = /proc/self/fd/2' "$MIG_DIR/php-fpm.conf"
+  grep -q '^listen = /tmp/run/php8.3-fpm-moodle.sock' "$MIG_DIR/moodle.conf"
+  grep -q '^; user = www' "$MIG_DIR/moodle.conf"
+)
+
+# Case F: Rootless moodle-cron-loop.sh executes one-shot tick cleanly with flock
+(
+  CRON_TEST_DIR="$TMP_TEST_DIR/cron_test"
+  mkdir -p "$CRON_TEST_DIR/moodle/admin/cli" "$CRON_TEST_DIR/moodledata/log" "$CRON_TEST_DIR/run" "$CRON_TEST_DIR/clamav"
+  touch "$CRON_TEST_DIR/moodle/admin/cli/cron.php" "$CRON_TEST_DIR/moodle/admin/cli/adhoc_task.php"
+  cat > "$CRON_TEST_DIR/mock_php83" <<'PHPEOF'
+#!/bin/sh
+echo "MOCK_PHP: $*"
+PHPEOF
+  chmod +x "$CRON_TEST_DIR/mock_php83"
+  PHP_BIN="$CRON_TEST_DIR/mock_php83" \
+    MOODLE_RUN_DIR="$CRON_TEST_DIR/run" \
+    MOODLE_CLAMAV_DIR="$CRON_TEST_DIR/clamav" \
+    MOODLE_PATH="$CRON_TEST_DIR/moodle" \
+    MOODLE_DATAROOT_PATH="$CRON_TEST_DIR/moodledata" \
+    MOODLE_CRON_ONCE="true" \
+    sh "$REPO_ROOT/4-moodle-image-builder/base/opt/moodle-cron-loop.sh" >/dev/null
+  grep -q 'MOCK_PHP: .*/admin/cli/cron.php' "$CRON_TEST_DIR/moodledata/log/moodle_cron.log"
+  grep -q 'MOCK_PHP: .*/admin/cli/adhoc_task.php --execute' "$CRON_TEST_DIR/moodledata/log/moodle_task.log"
+)
+echo "PASS: All read-replica, rootless config migration, and rootless cron worker edge cases verified."
 
 echo "=== [4b/6] Unit-testing declarative MOODLE_AUTOUPGRADE reconciliation & double-checked locking ==="
 (
@@ -494,4 +547,24 @@ grep -q 'key: MOODLE_AUTOUPGRADE' k8s/components/uploads/moodle-deployment-uploa
 for lib_file in 01_runtime_config.sh 02_moodle_install.sh 03_moodle_autoupgrade.sh 04_moosh_and_plugins.sh 05_redis_muc_and_cron.sh; do
   test -f "4-moodle-image-builder/base/opt/lib/${lib_file}"
 done
+# Rootless container & cron hardening guardrails
+test -f 4-moodle-image-builder/base/opt/moodle-cron-loop.sh
+grep -q '^USER 1000:1000$' 4-moodle-image-builder/Dockerfile.nginx
+grep -q 'chmod a-s' 4-moodle-image-builder/Dockerfile.nginx
+if grep -qE '^[[:space:]]*.*sudo' 4-moodle-image-builder/Dockerfile.nginx; then
+  echo "FAIL: sudo must not be installed in hardened rootless Dockerfile.nginx." >&2
+  exit 1
+fi
+if grep -rn 'sudo ' 4-moodle-image-builder/base/opt/; then
+  echo "FAIL: rootless /opt scripts must not invoke sudo." >&2
+  exit 1
+fi
+for dep_yaml in k8s/base/moodle-deployment.yaml k8s/components/uploads/moodle-deployment-uploads.yaml; do
+  grep -q 'runAsNonRoot: true' "$dep_yaml"
+  grep -q 'runAsUser: 1000' "$dep_yaml"
+  grep -q 'allowPrivilegeEscalation: false' "$dep_yaml"
+  grep -q 'readOnlyRootFilesystem: true' "$dep_yaml"
+  grep -q '/tmp/run/php8.3-fpm-moodle.sock' "$dep_yaml"
+done
+grep -q 'MOODLE_ENABLE_IN_POD_CRON: "false"' k8s/components/uploads/moodle-configmap-uploads.yaml
 echo "PASS: All repository guardrails verified."

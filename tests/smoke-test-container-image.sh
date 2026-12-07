@@ -20,9 +20,10 @@
 #   ./tests/smoke-test-container-image.sh
 #   CONTAINER_CLI=podman ./tests/smoke-test-container-image.sh
 #
-# Checks: Alpine release, PHP 8.3 CLI + every extension Moodle needs, the GNU
-# libiconv //TRANSLIT preload, the repository NGINX template (`nginx -t`), and
-# the PHP-FPM pool configuration (`php-fpm83 -t`).
+# Checks: rootless UID 1000 execution, absence of sudo/SUID, immutable /opt,
+# Alpine release, PHP 8.3 CLI + every extension Moodle needs, GNU libiconv
+# //TRANSLIT preload, rootless NGINX (`nginx -e stderr -t`), PHP-FPM
+# (`php-fpm83 -t`), and POSIX sh syntax across /opt/*.sh and /opt/lib/*.sh.
 set -euo pipefail
 
 CONTAINER_CLI="${CONTAINER_CLI:-docker}"
@@ -33,11 +34,23 @@ BUILD_CONTEXT="${REPO_ROOT}/4-moodle-image-builder"
 echo "[1/2] Building ${IMAGE_TAG} from ${BUILD_CONTEXT}/Dockerfile.nginx with ${CONTAINER_CLI}..."
 "${CONTAINER_CLI}" build -f "${BUILD_CONTEXT}/Dockerfile.nginx" -t "${IMAGE_TAG}" "${BUILD_CONTEXT}"
 
-echo "[2/2] Smoke-testing ${IMAGE_TAG}..."
+echo "[2/2] Smoke-testing ${IMAGE_TAG} (rootless + read-only rootfs)..."
 # shellcheck disable=SC2016 # the script below is expanded inside the container
-"${CONTAINER_CLI}" run --rm --entrypoint /bin/sh "${IMAGE_TAG}" -c '
+"${CONTAINER_CLI}" run --rm --read-only --tmpfs /tmp --tmpfs /etc/nginx --tmpfs /etc/php83 \
+  --entrypoint /bin/sh "${IMAGE_TAG}" -c '
   set -eu
-  echo "Alpine $(cat /etc/alpine-release)"
+  echo "Alpine $(cat /etc/alpine-release) | uid=$(id -u) gid=$(id -g)"
+  [ "$(id -u)" -eq 1000 ]
+  if command -v sudo >/dev/null 2>&1; then
+    echo "FAIL: sudo must not be installed in hardened rootless image" >&2
+    exit 1
+  fi
+  if [ -w /opt/setup_moodle.sh ] || [ -w /usr/local/bin/moosh ]; then
+    echo "FAIL: /opt/setup_moodle.sh and /usr/local/bin/moosh must be read-only to user www" >&2
+    exit 1
+  fi
+  echo "PASS: rootless UID 1000, no sudo, immutable /opt & /usr/local/bin/moosh"
+
   php -v | head -n 1
   nginx -v 2>&1
 
@@ -55,33 +68,20 @@ echo "[2/2] Smoke-testing ${IMAGE_TAG}..."
   php -r "exit(iconv(\"UTF-8\", \"ASCII//TRANSLIT\", \"Olá\") === false ? 1 : 0);"
   echo "PASS: GNU libiconv //TRANSLIT preload works"
 
-  mkdir -p /tmp/nginx /run/nginx
-  cp -R /root/etc/nginx/* /etc/nginx/
+  mkdir -p /tmp/run /tmp/nginx/client_temp /tmp/nginx/proxy_temp /tmp/nginx/fastcgi_temp \
+           /tmp/nginx/uwsgi_temp /tmp/nginx/scgi_temp /tmp/clamav /tmp/home /tmp/composer
+  cp -R /usr/share/moodle/templates/etc/nginx/* /etc/nginx/
   envsubst "\$MOODLE_ROOT_PATH" < /etc/nginx/nginx.conf-template > /etc/nginx/nginx.conf
-  if ! nginx_test="$(nginx -t 2>&1)"; then
-    # Rootless Podman without a subordinate UID range cannot chown the temp paths to
-    # the `www` user (EINVAL). Only in that case, re-test with `user root;`.
-    if printf "%s\n" "${nginx_test}" | grep -q "syntax is ok" \
-        && printf "%s\n" "${nginx_test}" | grep -q "chown(.*failed (22: Invalid argument)"; then
-      echo "WARN: nginx -t could not chown temp paths to user www (user namespace without UID 1000); re-testing with user root" >&2
-      sed "s/^\([[:space:]]*user[[:space:]]\{1,\}\)[^;]*;/\1root;/" /etc/nginx/nginx.conf > /etc/nginx/nginx-smoke-test.conf
-      nginx -t -c /etc/nginx/nginx-smoke-test.conf
-    else
-      printf "%s\n" "${nginx_test}" >&2
-      exit 1
-    fi
-  else
-    printf "%s\n" "${nginx_test}"
-  fi
+  nginx -e stderr -t
 
-  cp -R /root/etc/php83/* /etc/php83/
+  cp -R /usr/share/moodle/templates/etc/php83/* /etc/php83/
   envsubst "\$MOODLE_ROOT_PATH" < /etc/php83/php.ini-template > /etc/php83/php.ini
-  php-fpm83 -t
+  php-fpm83 -t --fpm-config /etc/php83/php-fpm.conf
 
-  sh -n /opt/entrypoint.sh /opt/setup_moodle.sh /opt/lib/*.sh
+  sh -n /opt/entrypoint.sh /opt/setup_moodle.sh /opt/moodle-cron-loop.sh /opt/lib/*.sh
   for lib in 01_runtime_config.sh 02_moodle_install.sh 03_moodle_autoupgrade.sh 04_moosh_and_plugins.sh 05_redis_muc_and_cron.sh; do
     test -r "/opt/lib/${lib}"
   done
-  echo "PASS: /opt/setup_moodle.sh and /opt/lib/*.sh present and syntactically valid"
-  echo "PASS: container image smoke test completed"
+  echo "PASS: /opt/*.sh and /opt/lib/*.sh present and syntactically valid"
+  echo "PASS: rootless container image smoke test completed"
 '

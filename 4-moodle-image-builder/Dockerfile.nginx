@@ -34,7 +34,7 @@ RUN apk update && apk add --no-cache \
   php83-xmlwriter php83-gd php83-simplexml php83-dom php83-xml \
   php83-pecl-redis php83-pecl-igbinary php83-pecl-apcu php83-pecl-zstd \
   php83-phar php83-posix php83-session php83-sockets \
-  envsubst tzdata sudo vim icu-data-full \
+  envsubst tzdata icu-data-full \
   && ln -sf /usr/bin/php83 /usr/bin/php \
   && ln -sf /usr/bin/php83 /usr/bin/php81
 
@@ -58,16 +58,21 @@ RUN EXPECTED_CHECKSUM="$(php -r 'copy("https://composer.github.io/installer.sig"
 # Optional runtime utilities used by Moodle (document conversion, spellcheck, antivirus, graphviz)
 RUN apk add --no-cache aspell graphviz ghostscript python3 poppler-utils clamav
 
-RUN adduser -D -g 'www' www
+# Pin UID/GID 1000 so the image matches Kubernetes runAsUser/runAsGroup/fsGroup 1000
+RUN addgroup -g 1000 -S www \
+  && adduser -u 1000 -S -D -G www -g 'www' www
 
 ARG MOODLE_ROOT_PATH='/moodleroot-instance1' \
     MOODLE_DATAROOT_PATH='/moodleroot-instance1/moodledata' \
     MOODLE_PATH='/moodleroot-instance1/moodle'
 
-ENV MOODLE_URL='' \
+ENV HOME='/tmp/home' \
+    COMPOSER_HOME='/tmp/composer' \
+    MOODLE_URL='' \
     MOODLE_SHA256='' \
     MOODLE_AUTOUPGRADE='false' \
     MOODLE_ENABLE_IN_POD_CRON='true' \
+    MOODLE_CRON_INTERVAL='60' \
     MOOSH_URL='' \
     MOOSH_SHA256='' \
     MOODLE_PLUGINS='report_benchmark tool_opcache' \
@@ -117,17 +122,33 @@ ENV MOODLE_URL='' \
     PHP_POST_MAX_SIZE='' \
     NGINX_CLIENT_MAX_BODY_SIZE=''
 
-COPY ["./base/opt", "/opt"]
+COPY --chown=root:root ["./base/opt", "/opt"]
+COPY --chown=root:root ["./base/etc", "/usr/share/moodle/templates/etc"]
+COPY --chown=root:root ["./config.php.template", "/usr/share/moodle/templates/config.php.template"]
+COPY --chown=root:root ["./base/moodle", "/usr/share/moodle/templates/moodle"]
 
-COPY --chown=root:root ["./base/etc", "/root/etc"]
-COPY --chown=root:root ["./config.php.template", "/root/.templates/"]
-COPY --chown=root:root ["./base/moodle", "/root/.templates/moodle"]
+# Harden image for full rootless + readOnlyRootFilesystem execution:
+# - /opt scripts & templates are root-owned and read-only to user `www` (cannot be tampered with via exec)
+# - /usr/local/bin/moosh delegates to $MOODLE_DATAROOT_PATH/moosh/moosh.php without runtime /bin writes
+# - /var/lib/clamav symlinks to writable /tmp/clamav with rootless freshclam.conf
+# - Strip any SUID/SGID bits across the root filesystem
+RUN printf '#!/bin/sh\nexec /usr/bin/php83 "${MOODLE_DATAROOT_PATH:-/moodleroot-instance1/moodledata}/moosh/moosh.php" "$@"\n' \
+      > /usr/local/bin/moosh \
+    && chmod 0555 /usr/local/bin/moosh /opt/*.sh \
+    && chmod 0555 /opt /opt/lib \
+    && chmod 0444 /opt/lib/*.sh \
+    && chmod -R a+rX,go-w /usr/share/moodle/templates \
+    && rm -rfv /var/lib/clamav \
+    && ln -s /tmp/clamav /var/lib/clamav \
+    && mkdir -p /etc/clamav \
+    && printf 'DatabaseDirectory /tmp/clamav\nDatabaseMirror database.clamav.net\nLogTime yes\nForeground yes\n' \
+      > /etc/clamav/freshclam.conf \
+    && chmod 0644 /etc/clamav/freshclam.conf \
+    && mkdir -p /etc/nginx /etc/php83/conf.d /etc/php83/php-fpm.d \
+    && chown -R www:www /var/lib/nginx /etc/nginx /etc/php83 \
+    && echo "America/Sao_Paulo" > /etc/timezone \
+    && find / -xdev -perm /6000 -type f -exec chmod a-s {} + 2>/dev/null || true
 
-RUN (chown -R www:www /var/lib/nginx 2>/dev/null || true) \
-    && chmod 1700 /opt/*.sh \
-    && chmod 0755 /opt/lib \
-    && chmod 0644 /opt/lib/*.sh \
-    && (chown -R www:www /opt/*.sh /opt/lib 2>/dev/null || true) \
-    && echo "America/Sao_Paulo" > /etc/timezone
+USER 1000:1000
 
 ENTRYPOINT [ "/opt/entrypoint.sh" ]

@@ -12,19 +12,17 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 #
-# In-pod Moodle crontab registration and Redis MUC (Session + Application)
+# Rootless in-pod cron validation and Redis MUC (Session + Application)
 # store mapping via Moosh. Sourced by /opt/setup_moodle.sh.
 
 moodle_configure_cron() {
   if [ "${MOODLE_ENABLE_IN_POD_CRON:-true}" != "true" ]; then
-    echo "Skipping in-pod crontab setup (MOODLE_ENABLE_IN_POD_CRON=${MOODLE_ENABLE_IN_POD_CRON})."
+    echo "In-pod rootless Moodle cron worker disabled (MOODLE_ENABLE_IN_POD_CRON=${MOODLE_ENABLE_IN_POD_CRON})."
     return 0
   fi
 
-  echo "Adding cron entries for Moodle's cron and AdHoc Tasks ..."
-  echo "*/1 * * * * /usr/bin/sudo -u www /usr/bin/php83 $MOODLE_PATH/admin/cli/cron.php >> $MOODLE_DATAROOT_PATH/log/moodle_cron.log 2>&1" > /var/spool/cron/crontabs/root
-  echo "*/1 * * * * /usr/bin/sudo -u www /usr/bin/php83 $MOODLE_PATH/admin/cli/adhoc_task.php --execute >> $MOODLE_DATAROOT_PATH/log/moodle_task.log 2>&1" >> /var/spool/cron/crontabs/root
-  echo "0 0 * * * /usr/bin/freshclam >> $MOODLE_DATAROOT_PATH/log/freshclam.log 2>&1" >> /var/spool/cron/crontabs/root
+  mkdir -p "${MOODLE_DATAROOT_PATH}/log" /tmp/run /tmp/clamav
+  echo "Rootless in-pod Moodle cron worker enabled (interval=${MOODLE_CRON_INTERVAL:-60}s, managed by /opt/moodle-cron-loop.sh)."
 }
 
 moodle_configure_redis_muc() {
@@ -35,13 +33,13 @@ moodle_configure_redis_muc() {
   if [ ! -f "$filename" ] && [ -n "$REDIS_SESSION_IP_AND_PORT" ]; then
     echo "Adding cache redis-store for Session Cache via Moosh ..."
     if [ -n "$REDIS_SESSION_AUTH_STRING" ]; then
-      sudo -u www moosh --moodle-path="$MOODLE_PATH" cache-add-redis-store \
+      moosh --moodle-path="$MOODLE_PATH" cache-add-redis-store \
         --password "$REDIS_SESSION_AUTH_STRING" \
         --key-prefix "store_session_1_" \
         "Session" \
         "$REDIS_SESSION_IP_AND_PORT"
     else
-      sudo -u www moosh --moodle-path="$MOODLE_PATH" cache-add-redis-store \
+      moosh --moodle-path="$MOODLE_PATH" cache-add-redis-store \
         --key-prefix "store_session_1_" \
         "Session" \
         "$REDIS_SESSION_IP_AND_PORT"
@@ -57,13 +55,13 @@ moodle_configure_redis_muc() {
   if [ ! -f "$filename" ] && [ -n "$REDIS_APP_IP_AND_PORT" ]; then
     echo "Adding cache redis-store for Application Cache via Moosh ..."
     if [ -n "$REDIS_APP_AUTH_STRING" ]; then
-      sudo -u www moosh --moodle-path="$MOODLE_PATH" cache-add-redis-store \
+      moosh --moodle-path="$MOODLE_PATH" cache-add-redis-store \
         --password "$REDIS_APP_AUTH_STRING" \
         --key-prefix "store_app_1_" \
         "Application" \
         "$REDIS_APP_IP_AND_PORT"
     else
-      sudo -u www moosh --moodle-path="$MOODLE_PATH" cache-add-redis-store \
+      moosh --moodle-path="$MOODLE_PATH" cache-add-redis-store \
         --key-prefix "store_app_1_" \
         "Application" \
         "$REDIS_APP_IP_AND_PORT"
@@ -77,8 +75,8 @@ moodle_configure_redis_muc() {
   if [ -n "$cache_adjusted" ]; then
     echo "Editing mappings in Cache plugin for both Application and Session "
     echo "and mapping them to the appropriate Redis's store ..."
-    sudo -u www moosh --moodle-path="$MOODLE_PATH" cache-clear
-    sudo -u www moosh --moodle-path="$MOODLE_PATH" cache-edit-mappings \
+    moosh --moodle-path="$MOODLE_PATH" cache-clear
+    moosh --moodle-path="$MOODLE_PATH" cache-edit-mappings \
       --application "Application" \
       --session "Session"
   fi

@@ -39,13 +39,13 @@ In `4-moodle-image-builder/base/opt/entrypoint.sh`, `/opt/setup_moodle.sh` execu
    - Worse, during a temporary 2–3 second database CPU spike or failover under heavy load, a DB-coupled `readinessProbe` fails simultaneously across all pods, causing Kubernetes to remove every pod from the Service/NEG at once (a cascading thundering-herd outage).
 2. **`startupProbe` (`httpGet /healthz :8080`, `failureThreshold: 120`, `periodSeconds: 5`)**:
    - Gives `/opt/setup_moodle.sh` up to **10 minutes** (`120 × 5s`) to complete first-run database installation, Composer dependency setup, or Moodle upgrades before `livenessProbe` and `readinessProbe` take over, while releasing normal steady-state pods within ~5 seconds as soon as NGINX starts.
-3. **`readinessProbe` (`test -S /var/run/php8.3-fpm-moodle.sock && curl -fs http://127.0.0.1:8080/healthz`)**:
-   - Verifies **both** that PHP-FPM 8.3 has created its active Unix domain socket (`/var/run/php8.3-fpm-moodle.sock`) **and** that NGINX is serving `HTTP 200` on `:8080/healthz`, with **zero database or Redis overhead**.
+3. **`readinessProbe` (`test -S /tmp/run/php8.3-fpm-moodle.sock && curl -fs http://127.0.0.1:8080/healthz`)**:
+   - Verifies **both** that PHP-FPM 8.3 has created its active rootless Unix domain socket (`/tmp/run/php8.3-fpm-moodle.sock`) **and** that NGINX is serving `HTTP 200` on `:8080/healthz`, with **zero database or Redis overhead**.
 4. **`livenessProbe` (`httpGet /healthz :8080`, `periodSeconds: 15`, `failureThreshold: 4`)**:
    - Checks that the NGINX daemon is alive without restarting containers when PHP-FPM workers are busy streaming large uploads or waiting on database queries.
 5. **Graceful Connection Draining (`lifecycle.preStop`, `minReadySeconds: 10`, `maxUnavailable: 0`)**:
    - `rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }` and `minReadySeconds: 10` guarantee that no existing pod is terminated until the replacement pod has passed `readinessProbe` continuously for 10 seconds.
-   - When a pod is terminated, `preStop` executes `sleep 5 && /usr/sbin/nginx -s quit`, giving GKE Container-Native Load Balancing (NEG) and `kube-proxy` time to stop routing new connections before NGINX gracefully drains in-flight PHP requests.
+   - When a pod is terminated, `preStop` executes `sleep 5 && /usr/sbin/nginx -e stderr -s quit`, giving GKE Container-Native Load Balancing (NEG) and `kube-proxy` time to stop routing new connections before NGINX gracefully drains in-flight PHP requests.
 
 ## Coordinated Moodle & Alpine Update Monitoring (`.github/dependabot.yml` & `moodle-semver-updater.yml`)
 

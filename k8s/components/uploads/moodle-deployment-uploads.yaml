@@ -35,6 +35,14 @@ spec:
         app.kubernetes.io/name: moodle-uploads
     spec:
       terminationGracePeriodSeconds: 120
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
       nodeSelector:
         kubernetes.io/os: linux
       affinity:
@@ -53,6 +61,12 @@ spec:
       - name: moodle
         image: <YOUR-GCP-REGION>-docker.pkg.dev/<YOUR-PROJECT-ID>/<YOUR-ARTIFACT-REGISTRY-NAME>/<IMAGE-NAME>:<TAG>
         imagePullPolicy: IfNotPresent
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
         ports:
         - name: moodle-port
           containerPort: 8080
@@ -327,6 +341,12 @@ spec:
               name: moodle-configmap-uploads
               key: PHP_FPM_MAX_CHILDREN
               optional: true
+        - name: MOODLE_ENABLE_IN_POD_CRON
+          valueFrom:
+            configMapKeyRef:
+              name: moodle-configmap-uploads
+              key: MOODLE_ENABLE_IN_POD_CRON
+              optional: true
         startupProbe:
           httpGet:
             path: /healthz
@@ -341,7 +361,7 @@ spec:
             command:
             - /bin/sh
             - -c
-            - test -S /var/run/php8.3-fpm-moodle.sock && curl -fs http://127.0.0.1:8080/healthz >/dev/null
+            - test -S /tmp/run/php8.3-fpm-moodle.sock && curl -fs http://127.0.0.1:8080/healthz >/dev/null
           periodSeconds: 5
           timeoutSeconds: 3
           successThreshold: 1
@@ -360,7 +380,7 @@ spec:
               command:
               - /bin/sh
               - -c
-              - sleep 5 && /usr/sbin/nginx -s quit
+              - sleep 5 && /usr/sbin/nginx -e stderr -s quit
         resources:
           limits:
             cpu: 1000m

@@ -147,26 +147,26 @@ kubectl exec -it -n moodle $(kubectl get pods -n moodle -o=name --field-selector
 ```
 **Note that this command was tested with just 1 replica running. We can't guarantee if it works with more than 1 replica running.**
 
-Once inside that POD, you can run the following commands to install a different plugin with Moosh:
+Once inside that POD (which runs rootless as user `www`), you can run the following commands to install a different plugin with Moosh:
 
 ```sh
 
 # update plugins list
-sudo -u www moosh --moodle-path=$MOODLE_PATH plugin-list > /dev/null 2>&1
+moosh --moodle-path=$MOODLE_PATH plugin-list > /dev/null 2>&1
 
 # install given plugin
-sudo -u www moosh --moodle-path=$MOODLE_PATH plugin-install -f plugin_name
+moosh --moodle-path=$MOODLE_PATH plugin-install -f plugin_name
 ```
 **Note that the value set in `plugin_name` corresponds to the Moodle's plugin directory settings, such as `tool_opcache` or `report_benchmark`, etc**.
 
 The same process can be done to manually run the Moodle upgrade process, such as:
 
 ```sh
-sudo -u www php83 -d max_input_vars=10000 $MOODLE_PATH/admin/cli/maintenance.php --enable
+php83 -d max_input_vars=10000 $MOODLE_PATH/admin/cli/maintenance.php --enable
 
-sudo -u www php83 -d max_input_vars=10000 $MOODLE_PATH/admin/cli/upgrade.php --non-interactive --allow-unstable
+php83 -d max_input_vars=10000 $MOODLE_PATH/admin/cli/upgrade.php --non-interactive --allow-unstable
 
-sudo -u www php83 -d max_input_vars=10000 $MOODLE_PATH/admin/cli/maintenance.php --disable
+php83 -d max_input_vars=10000 $MOODLE_PATH/admin/cli/maintenance.php --disable
 ```
 
 That's it, hopefully this works for you and don't hesitate to let us know of your success or failures using github issues.

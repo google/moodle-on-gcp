@@ -12,10 +12,31 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+set -e
+
 /opt/setup_moodle.sh
 
+CRON_PID=""
 if [ "${MOODLE_ENABLE_IN_POD_CRON:-true}" = "true" ]; then
-  /usr/sbin/crond
+  /opt/moodle-cron-loop.sh &
+  CRON_PID=$!
 fi
-/usr/sbin/php-fpm83
-/usr/sbin/nginx -g "daemon off;"
+
+cleanup_children() {
+  if [ -n "$CRON_PID" ]; then
+    kill "$CRON_PID" 2>/dev/null || true
+  fi
+  if [ -f /tmp/run/php-fpm83.pid ]; then
+    kill -QUIT "$(cat /tmp/run/php-fpm83.pid)" 2>/dev/null || true
+  fi
+}
+
+trap cleanup_children TERM INT
+
+/usr/sbin/php-fpm83 --fpm-config /etc/php83/php-fpm.conf
+/usr/sbin/nginx -e stderr -g "daemon off;" &
+NGINX_PID=$!
+wait "$NGINX_PID"
+NGINX_STATUS=$?
+cleanup_children
+exit "$NGINX_STATUS"
