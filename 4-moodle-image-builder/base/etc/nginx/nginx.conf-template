@@ -165,7 +165,7 @@ http {
 
     # Allow fpm ping and status from localhost
     location ~ ^/(fpm-status|fpm-ping)$ {
-      access_log on;
+      access_log off;
       allow 127.0.0.1;
       deny all;
       include fastcgi_params;

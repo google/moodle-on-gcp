@@ -73,6 +73,7 @@ moodle_migrate_rootless_configs() {
     sed -i \
       -e 's|^[[:space:]]*pid /run/nginx\.pid;|pid /tmp/run/nginx.pid;|g' \
       -e 's|^[[:space:]]*user www www;|# user www www; # disabled in rootless mode|g' \
+      -e 's|^[[:space:]]*access_log on;|      access_log off;|g' \
       -e 's|unix:/var/run/php8\.3-fpm-moodle\.sock|unix:/tmp/run/php8.3-fpm-moodle.sock|g' \
       "$nginx_conf"
   fi
