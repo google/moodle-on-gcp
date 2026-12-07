@@ -82,15 +82,25 @@ jobs:
               exit 1
             fi
             read -r login user_id <<< "${user_line}"
-            if repo_push="$(GH_TOKEN="${MAINTAINER_TOKEN}" gh api "repos/${GITHUB_REPOSITORY}" --jq '.permissions.push // false' 2>/dev/null)" && [ "${repo_push}" = "true" ]; then
+            # Probe real Git write access with `git push --dry-run --force` instead of
+            # `GET /repos/{owner}/{repo}` (which reports the user's permission on public
+            # repos even while a fine-grained PAT is still pending org admin approval).
+            auth_b64="$(printf 'x-access-token:%s' "${MAINTAINER_TOKEN}" | base64 | tr -d '\r\n')"
+            if GIT_TERMINAL_PROMPT=0 git \
+              -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth_b64}" \
+              push --dry-run --force "https://github.com/${GITHUB_REPOSITORY}.git" \
+              "HEAD:refs/heads/chore/moodle-semver-update" >/dev/null 2>&1; then
+              unset auth_b64
               mode="maintainer-token"
               use_maintainer_token="true"
               echo "::notice::MOODLE_UPDATER_TOKEN is active and approved for ${GITHUB_REPOSITORY} (@${login})."
             else
+              unset auth_b64
+              token_owner="${login}"
               login="${GITHUB_ACTOR}"
               user_id="${GITHUB_ACTOR_ID}"
               mode="github-token"
-              echo "::warning::MOODLE_UPDATER_TOKEN is valid for @${login}, but write access to ${GITHUB_REPOSITORY} is not active yet (pending organization admin approval); falling back to GITHUB_TOKEN until approved."
+              echo "::warning::MOODLE_UPDATER_TOKEN is valid for @${token_owner}, but git push to ${GITHUB_REPOSITORY} was rejected (pending organization admin approval or missing Contents:write); falling back to GITHUB_TOKEN until approved."
             fi
           else
             login="${GITHUB_ACTOR}"
