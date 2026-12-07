@@ -59,7 +59,7 @@ All Kubernetes manifests are consolidated under [`k8s/`](../k8s/README.md) using
   - `MOODLE_ROOT_PATH` / `MOODLE_DATAROOT_PATH` / `MOODLE_PATH`: Shared storage root, `moodledata`, and `moodle` directories.
   - `DB_TYPE`: Database driver (`mysqli` for Cloud SQL MySQL 8.4 or `pgsql` for Cloud SQL PostgreSQL / AlloyDB).
   - `DB_HOST` / `DB_HOST_PORT` / `DB_NAME` / `DB_USER` / `DB_PREFIX`: Database connection parameters (`DB_PASS` comes from Secret `moodle-externaldb`).
-  - `MOODLE_SITENAME` / `MOODLE_SITESUMMARY` / `MOODLE_USERNAME` / `MOODLE_EMAIL`: Initial site metadata (`MOODLE_SITENAME` **defaults to `'Moodle 5.2.5 On GKE'`**; `MOODLE_PASSWORD` comes from Secret `moodle-admin-password`).
+  - `MOODLE_SITENAME` / `MOODLE_SITESUMMARY` / `MOODLE_USERNAME` / `MOODLE_EMAIL`: Initial site metadata (`MOODLE_SITENAME` **defaults to `'Moodle 5.2.6 On GKE'`**; `MOODLE_PASSWORD` comes from Secret `moodle-admin-password`).
   - `DB_READ_REPLICA_*`: Optional read replica connection details (`DB_READ_REPLICA_PASSWORD` comes from `moodle-optional-secrets`).
   - `REDIS_SESSION_ID_*` / `REDIS_APP_*` / `REDIS_SESSION_*` / `REDIS_LOCK_*`: Memorystore for Redis endpoints for sessions, MUC caches, and `local_redislock` (`*_AUTH_STRING` secrets come from `moodle-optional-secrets`).
   - `SSLPROXY`: Enables reverse-proxy HTTPS termination behind Cloud Load Balancer (**defaults to `'true'`**).
