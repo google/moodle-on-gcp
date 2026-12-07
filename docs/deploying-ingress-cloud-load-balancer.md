@@ -17,7 +17,7 @@ If decided to go with nip.io domain, use the following command:
 ```
 MY_MOODLE_PUBLIC_IP_ADDRESS=$(gcloud compute addresses describe moodle-ingress-ip --global --format='get(address)')
 
-sed -i "s/<YOUR-LB-EXTERNAL-IP>/$MY_MOODLE_PUBLIC_IP_ADDRESS/g" 8-ingress/gce-ingress-external.yaml
+sed -i "s/<YOUR-LB-EXTERNAL-IP>/$MY_MOODLE_PUBLIC_IP_ADDRESS/g" k8s/base/ingress.yaml
 ```
 
 If you have your own domain, use the following command:
@@ -25,13 +25,13 @@ If you have your own domain, use the following command:
 ```
 MY_HOSTNAME="www.somesite.com"
 
-sed -i "s/moodle.<YOUR-LB-EXTERNAL-IP>.nip.io/$MY_HOSTNAME/g" 8-ingress/gce-ingress-external.yaml
+sed -i "s/moodle.<YOUR-LB-EXTERNAL-IP>.nip.io/$MY_HOSTNAME/g" k8s/base/ingress.yaml
 ```
 
 3. Provision the ingress over Cloud Load Balancer by executing the command line below.
 
 ```
-kubectl apply -f 8-ingress/gce-ingress-external.yaml
+kubectl apply -f k8s/base/ingress.yaml
 ```
 
 4. Make sure the ingress configuration was successfully applied.
@@ -40,7 +40,7 @@ kubectl apply -f 8-ingress/gce-ingress-external.yaml
 kubectl get ingress -n moodle
 ```
 
-> **Note:** Once the Ingress is deployed and all backend services report `HEALTHY`, the Google-managed SSL certificate created in the previous step (`7-ssl-certificate-and-redirect`) will begin domain validation and transition from `Provisioning` to `Active` within 15–60 minutes. You can monitor its progress with `kubectl describe managedcertificate moodle-google-managed-certificate -n moodle`.
+> **Note:** Once the Ingress is deployed and all backend services report `HEALTHY`, the Google-managed SSL certificate created in the previous step (`k8s/components/ssl-redirect`) will begin domain validation and transition from `Provisioning` to `Active` within 15–60 minutes. You can monitor its progress with `kubectl describe managedcertificate moodle-google-managed-certificate -n moodle`.
 
 <p align="left">
     <img src="../img/ingress-created.png">

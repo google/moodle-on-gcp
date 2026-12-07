@@ -1,141 +1,72 @@
 # Repository organization
 
-This repository groups different types of files which are logically segmented to facilitate the understanding about how to get Modern Moodle up and running quickly in organization's Google Cloud environment.
-
-The way we segment scripts and config files in this is through diretories. Each directory represent a big step to be completed in the deployment process, while file(s) underneath represent specific and specialized tasks that play a role towards parent step completion.
-
-Below you can see the rational behind the current distribution.
+This repository groups infrastructure scripts, container image build assets, and composable Kustomize Kubernetes manifests so organizations can deploy **Modern Moodle on Google Cloud (GKE)** cleanly and reproducibly.
 
 ---
-<img src="https://raw.githubusercontent.com/FortAwesome/Font-Awesome/6.x/svgs/solid/folder.svg" width="50" height="50">
-<h2>0-infra</h2>
 
-Very fist step to perform. Set of shell scripts that groups an initial set of actions to deploy Moodle's infrastructure on Google Cloud.
-  * *[envs.sh](../0-infra/envs.sh)*: Environment variables used by infra-creation.sh.
-  * *[infra-creation.sh](../0-infra/infra-creation.sh)*: Deploys suggestive initial infrastructure for Moodle in Google Cloud.
----
-<img src="https://raw.githubusercontent.com/FortAwesome/Font-Awesome/6.x/svgs/solid/folder.svg" width="50" height="50">
-<h2>1-pv</h2>
+## `0-infra/`
 
-Once Google Kubernetes Engine (GKE) is deployed, we first deploy a persistent volume (pv).
-* *[pv-filestore.yaml](../1-pv/pv-filestore.yaml)*: YAML file that creates a PersistentVolume backed by Cloud Filestore (NFS `ReadWriteMany`).
-  * *[pv-regional-pd.yaml](../1-pv/pv-regional-pd.yaml)*: YAML file that creates a PersistentVolume backed by a Compute Engine Regional Replicated Persistent Disk (`pd.csi.storage.gke.io`).
-  * *[storageclass-regional-pd.yaml](../1-pv/storageclass-regional-pd.yaml)*: StorageClass for dynamic provisioning of Regional Replicated Persistent Disks (`replication-type: regional-pd`).
----
-<img src="https://raw.githubusercontent.com/FortAwesome/Font-Awesome/6.x/svgs/solid/folder.svg" width="50" height="50">
-<h2>2-namespace</h2>
-
-Next, we need to create a new namespace to group Moodle's objects. That's what this directory exists for.
-* *[namespace-moodle.yaml](../2-namespace/namespace-moodle.yaml)*: Creates a new namespace called "moodle" to group Moodle's objects in GKE.
----
-<img src="https://raw.githubusercontent.com/FortAwesome/Font-Awesome/6.x/svgs/solid/folder.svg" width="50" height="50">
-<h2>3-pvc</h2>
-
-Once the PersistentVolume (PV) exists we can go ahead and claim access to it. This is accomplished by the task executed under step 3.
-* *[pvc-filestore.yaml](../3-pvc/pvc-filestore.yaml)*: PersistentVolumeClaim for Cloud Filestore (`STORAGE_TYPE="filestore"`).
-* *[pvc-regional-pd.yaml](../3-pvc/pvc-regional-pd.yaml)*: PersistentVolumeClaim for Regional Replicated Persistent Disk (`STORAGE_TYPE="regional-pd"`).
----
-<img src="https://raw.githubusercontent.com/FortAwesome/Font-Awesome/6.x/svgs/solid/folder.svg" width="50" height="50">
-<h2>4-moodle-image-builder</h2>
-
-Responsible for grouping steps needed to generate the Moodle container image.
-* *[build-nginx-based-image.sh](../4-moodle-image-builder/build-nginx-based-image.sh)*: Script that uses `gcloud` to trigger Google Cloud Build to build and push the NGINX-based Moodle image into Artifact Registry.
-* *[cloudbuild-nginx.yaml](../4-moodle-image-builder/cloudbuild-nginx.yaml)*: Google Cloud Build configuration for building the NGINX-based Moodle image.
-* *[Dockerfile.nginx](../4-moodle-image-builder/Dockerfile.nginx)*: Dockerfile that builds the Alpine + NGINX + PHP-FPM Moodle runtime image.
----
-<img src="https://raw.githubusercontent.com/FortAwesome/Font-Awesome/6.x/svgs/solid/folder.svg" width="50" height="50">
-<h2>5a-deployment-no-helm</h2>
-
-Once both the NGINX-based Moodle image and the underlying infrastructure are created, deploy Moodle in GKE using the Kubernetes YAML manifests in this directory.
-
-* *[moodle-configmap-nginx.yaml](../5a-deployment-no-helm/moodle-configmap-nginx.yaml)*: For NGINX based deployment, it should contain all variables necessary for Moodle to Work, such as Redis and DB's hostname/ip, user, etc. - make sure to populate this file appropriately.
-* *[moodle-configmap-nginx-sample.yaml](../5a-deployment-no-helm/moodle-configmap-nginx-sample.yaml)*: A sample file of the configmap, explaining what to input in there.
-
-Also, please find here the explanation of all the values:
-
-  - `MOODLE_URL:` The Moodle archive URL, as initial, you can leave it as default **which will deploy the 5.2.5 version**.
-  - `MOODLE_SHA256:` Optional SHA-256 checksum for verifying the downloaded Moodle archive before extraction.
-  - `MOODLE_AUTOUPGRADE:` Declarative core auto-upgrade toggle (**defaults to `'false'`** to avoid unexpected plugin conflicts). When set to `'true'`, updating `MOODLE_URL` (and `MOODLE_SHA256`) in `moodle-configmap` causes a single leader pod to download, stage, preserve `config.php` and non-core plugins, atomically swap the Moodle tree, run `admin/cli/upgrade.php`, and record the reconciled state in `moodledata/.moodle-version-state` without entering a boot loop.
-  - `MOOSH_URL:` The Moosh archive URL, as initial, you can leave it as default **which will deploy the latest version (`1.51+`)**.
-  - `MOOSH_SHA256:` Optional SHA-256 checksum for verifying the downloaded Moosh archive before extraction.
-  - `LANG:` The LANG in Unix format, **defaults it to: en_US.UTF-8**.
-  - `LANGUAGE:` The OS LANGUAGE, **defaults it to: en_US**.
-  - `MOODLE_LANGUAGE:` The Moodle default languagem, **defaults it to: en_US**.
-  - `SITE_URL:` Your Moodle's main URL, i.e: **https://www.mymoodlesite.com**
-  - `MOODLE_DATAROOT_PATH:` The famous moodledata path, this is set to the NFS volume too, **defaults to '/moodleroot/moodledata'**.
-  - `MOODLE_PATH:` The famous moodle path, this is set to the NFS volume too, **defaults to '/moodleroot/moodle'**.
-  - `DB_TYPE:` Supports MySQL, PostgreSQL, MS SQL,  **defaults to 'mysqli'**, MySQL in CloudSQL, works neatly and performs awesome, plus managed service, yay! Can also support PostgreSQL and MicrosoSQL server in CloudSQL flavors.
-  - `DB_HOST:` Database's private IP address.
-  - `DB_HOST_PORT:` Database's port, **defaults to '3306' for MySQL**.
-  - `DB_NAME:` Database's schema name, **defaults to 'moodle-db'**.
-  - `DB_USER:` Database's user, can be set to any user owner of $DB_NAME schema, **defaults to 'root'**.
-  - `DB_PREFIX:` Moodle's database's table prefix, in case one has many different setups inside of the same schema, not recommended but possible, **defaults to 'mdl_'**.
-  - `MOODLE_SITENAME:` The Moodle's default site name, **defaults to 'Moodle 5.2.5 On GKE'**.
-  - `MOODLE_SITESUMMARY:` The Moodle's site summary, optional, leave '' if you want it blank.
-  - `MOODLE_USERNAME:` The Moodle's initial and admin username, **defaults to 'admin'**.
-  - `MOODLE_EMAIL:` The Moodle's email address when sending e-mails, **defaults to 'user@example.com'**.
-  - `DB_READ_REPLICA_HOST:` Host or IP address of a read replica DB if any, optional. **(Don't use the same primary server here(**.
-  - `DB_READ_REPLICA_PORT:` TCP Port of a read replica DB if any, optional.
-  - `DB_READ_REPLICA_USER:` The user of a read replica DB if any, optional
-  - `DB_READ_REPLICA_PASSWORD:` The password of a read replica DB if any, optional - can become a secret to increase security
-  - `REDIS_SESSION_ID_HOST:` The Redis Host used to Store data for Session ID's, aka session cookies.
-  - `REDIS_SESSION_ID_PORT:` The Redis Port used to Store data for Session ID's, aka session cookies.
-  - **Note #1: You can use the same values for the remaining Redis related entries, but most likely a bigger instance will be required**.
-  - **Note #2: With Redis Enterprise we were able to sustain 200K+ users at the same time on the site with big IOPS settings**.
-  - `REDIS_SESSION_ID_AUTH_STRING:` The Redis AUTH String used to Store data for Session ID's, aka session cookies.
-  - `REDIS_APP_IP_AND_PORT:` The Redis Host and Port used to Store data in Moodle's Application Store.
-  - `REDIS_APP_AUTH_STRING:` The Redis AUTH String used to Store data in Moodle's Application Store.
-  - `REDIS_SESSION_IP_AND_PORT:` The Redis Host and Port used to Store data in Moodle's Session Store.
-  - `REDIS_SESSION_AUTH_STRING:` The Redis AUTH String used to Store data in Moodle's Session Store.
-  - `REDIS_LOCK_HOST_AND_PORT:` The Redis Host and Port used to Store data for file locks.
-  - `REDIS_LOCK_AUTH_STRING:` The Redis AUTH String used to Store data for file locks.
-  - `SSLPROXY:` Tells if Moodle is running behind a proxied Webserver or Load Balancer, **defaults to 'true'**.
-  - `NOEMAIL_EVER:` Tells if Moodle should send e-mails or not, should be changed to false in Production, **defaults to 'true'**.
-  - `SMTP_HOST:` The SMTP hostname that Moodle uses to send e-mails.
-  - `SMTP_PORT:` The SMTP port that Moodle uses to send e-mails.
-  - `SMTP_USER:` The SMTP username that Moodle uses to send e-mails.
-  - `SMTP_PASSWORD:` The SMTP password that Moodle uses to send e-mails.
-  - `SMTP_PROTOCOL:` Defaults to 'tls'. The SMTP PROTOCOL that Moodle uses to send e-mails.
-  - `MOODLE_MAIL_NOREPLY_ADDRESS:` The noreply address setting for Moodle's sent e-mails.
-  - `MOODLE_MAIL_PREFIX:` Moodle mail prefix in subject line, **defaults to ']moodle]'**.
-
-  Most of these values are set in Moodle's config.php file, which can be changed later to your own wish, these values are suggested as env vars and built into config.php during the initial setup process.
-
-  For a more detailed understanding of Moodle's config.php file, check its distribution example file, which is located at: [https://github.com/moodle/moodle/blob/master/config-dist.php](https://github.com/moodle/moodle/blob/master/config-dist.php)
-* *[moodle-externaldb-secret.yaml](../5a-deployment-no-helm/moodle-externaldb-secret.yaml)*: Kubernetes Secret, Base64 encoded value for Database (MySQL) password.
-* *[moodle-password-secret.yaml](../5a-deployment-no-helm/moodle-password-secret.yaml)*: Kubernetes Secret, Base64 encoded value for Moodle's admin and initial user.
-* *[moodle-deployment-nginx.yaml](../5a-deployment-no-helm/moodle-deployment-nginx.yaml)*: The Deployment object for the NGINX based image, make sure to change the image tags and repository name once you finish building and pushing it in [folder of Step 4](../4-moodle-image-builder/).
-* *[moodle-service.yaml](../5a-deployment-no-helm/moodle-service.yaml)*: The Service object for the deployment.
-
+First step to perform. Shell scripts that provision and manage Moodle's underlying Google Cloud infrastructure:
+* [`envs.sh`](../0-infra/envs.sh): Environment variables consumed by all infrastructure scripts and `k8s/create-overlay.sh`.
+* [`infra-creation.sh`](../0-infra/infra-creation.sh): Provisions VPC, Cloud NAT, GKE (`autopilot` or `standard`), Cloud SQL (`MYSQL_8_4` or `POSTGRES_16`), Memorystore for Redis / Redis Cluster, Filestore or Regional Replicated Persistent Disk, Artifact Registry, and an optional Jumpbox.
+* [`infra-pause.sh`](../0-infra/infra-pause.sh) / [`infra-resume.sh`](../0-infra/infra-resume.sh) / [`infra-destroy.sh`](../0-infra/infra-destroy.sh): Lifecycle management scripts for pausing, resuming, or tearing down non-production environments.
 
 ---
-<img src="https://raw.githubusercontent.com/FortAwesome/Font-Awesome/6.x/svgs/solid/folder.svg" width="50" height="50">
-<h2>6-backendconfig</h2>
 
-This step is responsible for creating a backend config object that links the service with the Google Cloud's Load Balancer in form of an Ingress Controller, it also defines CDN and Cloud Armor rules as well as its own HTTP Healthcheck settings.
+## `4-moodle-image-builder/`
 
-* *[ingress-backendconfig-nginx](../6-backendconfig/ingress-backendconfig-nginx.yaml)*: The given configuration for NGINX based deployment.
----
-<img src="https://raw.githubusercontent.com/FortAwesome/Font-Awesome/6.x/svgs/solid/folder.svg" width="50" height="50">
-<h2>7-ssl-certificate-and-redirect</h2>
+Container image build pipeline for Alpine + NGINX + PHP 8.3 FPM + GNU `libiconv` + Moodle + Moosh:
+* [`build-nginx-based-image.sh`](../4-moodle-image-builder/build-nginx-based-image.sh): Triggers Google Cloud Build to build and push the Moodle runtime image into Artifact Registry.
+* [`cloudbuild-nginx.yaml`](../4-moodle-image-builder/cloudbuild-nginx.yaml): Cloud Build specification.
+* [`Dockerfile.nginx`](../4-moodle-image-builder/Dockerfile.nginx): Multi-stage Alpine + NGINX + PHP-FPM Moodle runtime image.
+* [`scripts/update-moodle-semver.py`](../4-moodle-image-builder/scripts/update-moodle-semver.py): Coordinated Moodle SemVer and compatibility-gated Alpine updater.
 
-Holds tasks of provisioning managed certificates and HTTP -> HTTPS redirection.
-* *[frontendconfig-redirect-http-to-https.yaml](../7-ssl-certificate-and-redirect/frontendconfig-redirect-http-to-https.yaml)*: Configs Cloud Load Balancer's frontend and creates HTTP to HTTPS redirection.
-* *[google-managed-ssl-certificate.yaml](../7-ssl-certificate-and-redirect/google-managed-ssl-certificate.yaml)*: Does allocate a new managed certificate with Google Cloud to be used by Cloud Load Balancer.
----
-<img src="https://raw.githubusercontent.com/FortAwesome/Font-Awesome/6.x/svgs/solid/folder.svg" width="50" height="50">
-<h2>8-ingress</h2>
-
-This final step does configure Cloud Load Balancer to properly serve Moodle's cluster as Ingress, choose only **one option** below.
-* *[gce-ingress-external.yaml](../8-ingress/gce-ingress-external.yaml)*: (Recommended) Configues Google Cloud Load Balancer as ingress for the cluster.
-* *[nginx-ingress-external.yaml](../8-ingress/nginx-ingress-external.yaml)*: (Optional) Configures an instance of NGINX as an external ingress controller for the cluster.
 ---
 
-The reason we recommend GCE Ingress (Google Compute Engine / Load Balancer) is that it has its on SLA being a managed service, it supports CDN, Cloud Armor (Anti DDoS and WAF) and also has a global scale, in counterpart, if using OSS NGINX Ingress Controller, you will have community based support, or, have to pay for other alternatives to be able to get premium support.
+## `k8s/` (Kustomize Manifests)
 
-<img src="https://raw.githubusercontent.com/FortAwesome/Font-Awesome/6.x/svgs/solid/folder.svg" width="50" height="50">
-<h2>9-hpa</h2>
+All Kubernetes manifests are consolidated under [`k8s/`](../k8s/README.md) using native **Kustomize** (`kubectl apply -k`) with a single base, opt-in components, and ready-to-use overlays:
 
-Horizontal Pod Autoscaling (HPA) is a state that allows pods in Kubernetes to expand their capacity horizontally (adding more pods) when meeting certain thresholds. This document adds HPA capacity to GKE to get Moodle's pods automatically scaling out.
+* [`k8s/create-overlay.sh`](../k8s/create-overlay.sh): Generates a gitignored local overlay at `k8s/overlays/local/` populated from `0-infra/envs.sh`.
+* [`k8s/base/`](../k8s/base/): Single source of truth for core workloads:
+  * [`namespace.yaml`](../k8s/base/namespace.yaml): Creates the `moodle` namespace.
+  * [`moodle-configmap.yaml`](../k8s/base/moodle-configmap.yaml): Single source of truth for all Moodle environment variables.
+  * [`moodle-secrets.yaml`](../k8s/base/moodle-secrets.yaml): Kubernetes Secrets (`moodle-admin-password`, `moodle-externaldb`, `moodle-optional-secrets`).
+  * [`moodle-deployment.yaml`](../k8s/base/moodle-deployment.yaml): Moodle web Deployment (`Guaranteed` QoS, 3-zone spread, zero-DB `/healthz` probes, `preStop` draining).
+  * [`moodle-service.yaml`](../k8s/base/moodle-service.yaml): Container-native NEG `ClusterIP` Service linked to `ingress-backendconfig`.
+  * [`backendconfig.yaml`](../k8s/base/backendconfig.yaml): Cloud Load Balancer `BackendConfig` with Cloud CDN (`USE_ORIGIN_HEADERS`) and health checks.
+  * [`ingress.yaml`](../k8s/base/ingress.yaml): GCE External Ingress routing traffic to `moodle`.
+  * [`hpa.yaml`](../k8s/base/hpa.yaml): HorizontalPodAutoscaler (`autoscaling/v2`, 3–9 replicas).
+* [`k8s/components/`](../k8s/components/): Opt-in Kustomize Components:
+  * `storage-filestore/`: Cloud Filestore NFS `PersistentVolume` + `PersistentVolumeClaim` (`ReadWriteMany`).
+  * `storage-regional-pd/`: Regional Replicated Persistent Disk `StorageClass` + `PV` + `PVC` (`ReadWriteOnce`, automatically sets `replicas: 1`, `Recreate` strategy, and removes HPA).
+  * `uploads/`: Dedicated streaming upload pods (`moodle-configmap-uploads` with 7 upload overrides, `moodle-deployment-uploads` with isolated `etc/nginx-uploads` & `etc/php83-uploads` `subPath`s and 15 GiB disk-backed `/tmp`, `Service`, `BackendConfig` with CDN disabled, `HPA`, and Ingress path patch for `/repository/repository_ajax.php`, `/repository/draftfiles_ajax.php`, and `/webservice/upload.php`).
+  * `proxysql/`: Optional ProxySQL `2.7.1` MySQL connection multiplexer for high-concurrency workloads.
+  * `ssl-redirect/`: `ManagedCertificate` + `FrontendConfig` (HTTP→HTTPS `301` redirect) + Ingress annotations patch.
+  * `ingress-nginx/`: Optional OSS NGINX Ingress Controller alternative replacing GCE Ingress.
+* [`k8s/overlays/`](../k8s/overlays/): Ready-to-deploy compositions (`default`, `regional-pd`, `production-ha`, `sample-pt-br`).
 
-* *[moodle-hpa](../9-hpa/moodle-hpa.yaml)*: Enables HPA for Moodle's pods in GKE.
+### `moodle-configmap.yaml` Environment Variables Reference
+
+  - `MOODLE_URL`: The Moodle archive URL, **which deploys the 5.2.5 version by default**.
+  - `MOODLE_SHA256`: Optional SHA-256 checksum for verifying the downloaded Moodle archive before extraction.
+  - `MOODLE_AUTOUPGRADE`: Declarative core auto-upgrade toggle (**defaults to `'false'`** to avoid unexpected plugin conflicts). When set to `'true'`, updating `MOODLE_URL` (and `MOODLE_SHA256`) in `moodle-configmap` causes a single leader pod to download, stage, preserve `config.php` and non-core plugins, atomically swap the Moodle tree, run `admin/cli/upgrade.php`, and record the reconciled state in `moodledata/.moodle-version-state` without entering a boot loop.
+  - `MOOSH_URL`: The Moosh archive URL (**deploys `1.51+`**).
+  - `MOOSH_SHA256`: Optional SHA-256 checksum for verifying the downloaded Moosh archive before extraction.
+  - `LANG` / `LANGUAGE` / `MOODLE_LANGUAGE`: Locale and Moodle language (**defaults to `en_US.UTF-8` / `en`**; see `k8s/overlays/sample-pt-br/` for Brazilian Portuguese).
+  - `SITE_URL`: Public Moodle URL (e.g., `https://moodle.example.com`).
+  - `MOODLE_ROOT_PATH` / `MOODLE_DATAROOT_PATH` / `MOODLE_PATH`: Shared storage root, `moodledata`, and `moodle` directories.
+  - `DB_TYPE`: Database driver (`mysqli` for Cloud SQL MySQL 8.4 or `pgsql` for Cloud SQL PostgreSQL / AlloyDB).
+  - `DB_HOST` / `DB_HOST_PORT` / `DB_NAME` / `DB_USER` / `DB_PREFIX`: Database connection parameters (`DB_PASS` comes from Secret `moodle-externaldb`).
+  - `MOODLE_SITENAME` / `MOODLE_SITESUMMARY` / `MOODLE_USERNAME` / `MOODLE_EMAIL`: Initial site metadata (`MOODLE_SITENAME` **defaults to `'Moodle 5.2.5 On GKE'`**; `MOODLE_PASSWORD` comes from Secret `moodle-admin-password`).
+  - `DB_READ_REPLICA_*`: Optional read replica connection details (`DB_READ_REPLICA_PASSWORD` comes from `moodle-optional-secrets`).
+  - `REDIS_SESSION_ID_*` / `REDIS_APP_*` / `REDIS_SESSION_*` / `REDIS_LOCK_*`: Memorystore for Redis endpoints for sessions, MUC caches, and `local_redislock` (`*_AUTH_STRING` secrets come from `moodle-optional-secrets`).
+  - `SSLPROXY`: Enables reverse-proxy HTTPS termination behind Cloud Load Balancer (**defaults to `'true'`**).
+  - `NOEMAIL_EVER` / `SMTP_*` / `MOODLE_MAIL_*`: Outgoing email settings (`SMTP_PASSWORD` comes from `moodle-optional-secrets`).
+
+---
+
+## `tests/`
+
+* [`verify-scripts-and-configs.sh`](../tests/verify-scripts-and-configs.sh): Validates shell syntax, YAML schemas, Kustomize overlay rendering (`kubectl kustomize`), security/performance invariants, declarative `MOODLE_AUTOUPGRADE` reconciliation, and mocked-CLI script behavior.
+* [`smoke-test-container-image.sh`](../tests/smoke-test-container-image.sh): Builds `Dockerfile.nginx` locally with Docker/Podman and verifies PHP extensions, GNU libiconv `//TRANSLIT`, `nginx -t`, and `php-fpm83 -t`.

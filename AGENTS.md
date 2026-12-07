@@ -1,79 +1,69 @@
-# Agent & Jules Configuration Guide (`google/moodle-on-gcp`)
+# Agent & Coding Configuration Guide (`google/moodle-on-gcp`)
 
-This file configures **Jules** (`https://jules.google/docs`, `@google/jules` CLI) and coding agents working on `google/moodle-on-gcp`.
-Before making any changes, read both this file and [`.jules/sentinel.md`](.jules/sentinel.md).
+This file configures coding agents working on `google/moodle-on-gcp`.
+*(Note: `.jules/sentinel.md` is retained as a historical read-only security journal; do not delete prior entries.)*
 
 ---
 
 ## 1. Repository Architecture & Current Stack (`main`)
 
-`google/moodle-on-gcp` provisions and deploys a cloud-native, horizontally scalable **Moodle LMS (`v5.2.5`)** on **Google Kubernetes Engine (GKE)** backed by **Cloud SQL for MySQL Enterprise (`MYSQL_8_4`)**, **Memorystore for Redis / Redis Cluster (`local_redislock`)**, selectable shared storage (**Filestore NFS (`RWX`)** or **Regional Replicated Persistent Disk (`regional-pd`)**), and **Google Cloud CDN (`USE_ORIGIN_HEADERS`)**.
+`google/moodle-on-gcp` provisions and deploys a cloud-native, horizontally scalable **Moodle LMS (`v5.2.5`)** on **Google Kubernetes Engine (GKE)** backed by **Cloud SQL for MySQL Enterprise (`MYSQL_8_4`)** or **PostgreSQL (`POSTGRES_16`)**, **Memorystore for Redis / Redis Cluster (`local_redislock`)**, selectable shared storage (**Filestore NFS (`RWX`)** or **Regional Replicated Persistent Disk (`regional-pd`)**), and **Google Cloud CDN (`USE_ORIGIN_HEADERS`)**.
 
 | Directory | Purpose | Key Files |
 | :--- | :--- | :--- |
-| `0-infra/` | GCP VPC, NAT, GKE, Cloud SQL (`MYSQL_8_4`), Filestore, Regional PD, Memorystore (`redis` & `redis-cluster`), and Jumpbox provisioning scripts (`#!/bin/bash`, `set -eo pipefail`). | `0-infra/envs.sh`, `0-infra/infra-creation.sh` |
-| `1-networking/` | Reserve global static IP (`moodle-ingress-ip`) for GKE External Ingress. | `1-networking/reserve-external-ip.md` |
-| `2-pvc/` | PersistentVolume and PersistentVolumeClaim templates for Filestore NFS (`RWX`) and Regional Replicated Persistent Disk (`regional-pd`, `gcePersistentDisk`). | `2-pvc/pvc-filestore.yaml`, `2-pvc/pvc-regional-pd.yaml` |
-| `3-Shortcut/` | Summary guide linking directly to `5a-deployment-no-helm/`. (Legacy Bitnami & `7-helm/` were removed in `PR #43`). | `3-Shortcut/README.md` |
-| `4-moodle-image/` | Multi-stage Alpine `3.24` + PHP `8.3.36` + GNU `libiconv 1.18` (`preloadable_libiconv.so`) + Moodle `v5.2.5` + Moosh `1.51` + `local_redislock` image. | `4-moodle-image/Dockerfile`, `4-moodle-image/scripts/setup_moodle.sh`, `4-moodle-image/config/nginx/moodle.conf`, `4-moodle-image/config/nginx/nginx.conf`, `4-moodle-image/config/php83/php.ini`, `4-moodle-image/config/php83/fpm-pool.conf` |
-| `5a-deployment-no-helm/` | Canonical Kubernetes manifests (`ConfigMap`, `Secret`, `Deployment`, `Service`, `BackendConfig`, `FrontendConfig`, `ManagedCertificate`, `Ingress`, `HorizontalPodAutoscaler`, `CronJob`) and interactive generator script. | `5a-deployment-no-helm/moodle-configmap-nginx.yaml`, `5a-deployment-no-helm/moodle-configmap-nginx-sample.yaml`, `5a-deployment-no-helm/create-config-files.sh` |
-| `6-ssl-Redirect/` | Post-SSL activation manifests (`FrontendConfig` HTTP->HTTPS `301` redirect and `reverseproxy = true` in `ConfigMap`). | `6-ssl-Redirect/enable-ssl-redirect-after-cert-prov.yaml` |
-| `.jules/` | Jules / Sentinel persistent security journal and review guardrails. | `.jules/sentinel.md` |
+| `0-infra/` | GCP VPC, NAT, GKE (`autopilot` / `standard`), Cloud SQL, Filestore, Regional PD, Memorystore (`redis` & `redis-cluster`), Jumpbox, and lifecycle (`pause`/`resume`/`destroy`) scripts (`#!/bin/bash`, `set -eo pipefail`). | `0-infra/envs.sh`, `0-infra/infra-creation.sh`, `0-infra/infra-pause.sh`, `0-infra/infra-resume.sh`, `0-infra/infra-destroy.sh` |
+| `4-moodle-image-builder/` | Multi-stage Alpine `3.24` + PHP `8.3` + GNU `libiconv 1.18` (`preloadable_libiconv.so`) + Moodle `v5.2.5` + Moosh + `local_redislock` image, NGINX/PHP-FPM templates, declarative auto-upgrade library, and coordinated SemVer updater. | `4-moodle-image-builder/Dockerfile.nginx`, `4-moodle-image-builder/base/opt/setup_moodle.sh`, `4-moodle-image-builder/base/opt/moodle_autoupgrade_lib.sh`, `4-moodle-image-builder/scripts/update-moodle-semver.py` |
+| `k8s/` | Canonical Kustomize Kubernetes manifests (`base/`, reusable `components/`, ready-to-use `overlays/`) and local overlay generator script. | `k8s/base/moodle-configmap.yaml`, `k8s/base/moodle-deployment.yaml`, `k8s/components/`, `k8s/overlays/`, `k8s/create-overlay.sh` |
+| `docs/` | Deployment, storage, Cloud CDN, SSL, Redis, benchmarking, and security guides. | `docs/repository-organization.md`, `docs/install-moodle-nginx.md` |
+| `tests/` | Automated syntax, Kustomize rendering, guardrail, behavioral CLI, and container smoke-test suite. | `tests/verify-scripts-and-configs.sh`, `tests/smoke-test-container-image.sh` |
 
 ---
 
 ## 2. Mandatory Guardrails (Preventing PR #38 Regressions)
 
-Every automated agent (including Jules and Sentinel) **MUST** enforce these 10 rules derived from the 110 inline review comments on PR `#38`:
+Every automated agent **MUST** enforce these rules derived from the 110 inline review comments on PR `#38`:
 
 1. **Preserve `<YOUR-...>` and `<ANGLE_BRACKETS>` Placeholders**:
-   - Never replace template placeholders (e.g., `"<YOUR-PROJECT-ID>"`, `"<IPV4-FROM-CLOUD-SQL>"`, `"<NAME-OF-YOUR-DOMAIN-LIKE-example.com>"`, `<CERT-LIST>`) in `0-infra/envs.sh` or `5a-deployment-no-helm/moodle-configmap-nginx*.yaml` with hardcoded or dummy values (`moodle-project-12345`, `10.119.0.3`, `moodle.example.com`).
+   - Never replace template placeholders (e.g., `"<YOUR-PROJECT-ID>"`, `"<MOODLE_CLOUD_SQL_PRIVATE_IP>"`, `"<NAME-OF-YOUR-DOMAIN-LIKE-example.com>"`, `"<YOUR-LB-EXTERNAL-IP>"`) in `0-infra/envs.sh` or `k8s/` tracked manifests with hardcoded or dummy values (`moodle-project-12345`, `10.119.0.3`, `moodle.example.com`).
    - Always keep `<YOUR-...>` placeholders wrapped in double quotes in `0-infra/envs.sh` so `source 0-infra/envs.sh` never triggers Bash `<`/`>` redirection errors.
-2. **Keep `REDIS_*` Variables Empty in Template YAML Manifests**:
-   - In `5a-deployment-no-helm/moodle-configmap-nginx.yaml` and `moodle-configmap-nginx-sample.yaml`, `REDIS_HOST`, `REDIS_PORT`, `REDIS_AUTH`, `REDIS_SSL`, and `REDIS_CLUSTER_MODE` must remain `""`.
-3. **Preserve `MOODLE_LANGUAGE: "pt-BR"` in `moodle-configmap-nginx-sample.yaml`**:
-   - `moodle-configmap-nginx.yaml` uses `"en"`, while `moodle-configmap-nginx-sample.yaml` intentionally showcases `"pt-BR"`.
+   - Generated environment-specific overlays belong exclusively in the gitignored `k8s/overlays/local/` directory.
+2. **Keep Sensitive `REDIS_*_AUTH_STRING` Values Empty in Tracked ConfigMaps**:
+   - In `k8s/base/moodle-configmap.yaml`, `REDIS_*_AUTH_STRING` values must remain `''` (and credentials stay in `k8s/base/moodle-secrets.yaml` / `moodle-optional-secrets`).
+3. **Preserve `MOODLE_LANGUAGE: 'pt_BR'` in the `sample-pt-br` Overlay**:
+   - `k8s/base/moodle-configmap.yaml` uses `'en'`, while `k8s/overlays/sample-pt-br/moodle-configmap-patch.yaml` intentionally showcases `'pt_BR'`.
 4. **Isolate Upload Pod PVC `subPath` Mounts**:
-   - `moodle-deployment` mounts `subPath: etc/nginx` and `subPath: etc/php83`.
-   - `moodle-deployment-uploads` **MUST** mount `subPath: etc/nginx-uploads` and `subPath: etc/php83-uploads` so `setup_moodle.sh`'s `sed -i` overrides (`MOODLE_UPLOAD_MAX_FILESIZE: "2048"`) do not overwrite `php.ini` / `nginx.conf` for the standard web pods on shared storage.
+   - `k8s/base/moodle-deployment.yaml` mounts `subPath: moodleroot-instance1/etc/nginx` and `subPath: moodleroot-instance1/etc/php83`.
+   - `k8s/components/uploads/moodle-deployment-uploads.yaml` **MUST** mount `subPath: moodleroot-instance1/etc/nginx-uploads` and `subPath: moodleroot-instance1/etc/php83-uploads` so `setup_moodle.sh`'s `sed -i` overrides (`UPLOAD_MAX_FILESIZE: "10G"`) do not overwrite `php.ini` / `nginx.conf` for the standard web pods on shared storage.
 5. **Keep Dynamic `sed -i` Overrides Immediately After `envsubst` in `setup_moodle.sh`**:
-   - In `4-moodle-image/scripts/setup_moodle.sh`, the `sed -i` overrides for `MOODLE_MAX_INPUT_VARS`, `MOODLE_POST_MAX_SIZE`, `MOODLE_UPLOAD_MAX_FILESIZE`, and `MOODLE_MEMORY_LIMIT` must execute immediately after `envsubst` (around line 83), before NGINX and PHP-FPM start.
-6. **Preserve Moodle 5.1+ `/public` Webroot (`MDL-83424`) and Cloud CDN Headers**:
-   - NGINX `root` in `4-moodle-image/config/nginx/moodle.conf` must remain `/var/www/html/moodle/public`.
-   - Static asset locations (`/theme/`, `/lib/javascript.php`, `/lib/requirejs.php`, `/lib/font.php`, `/pix/`) must include `fastcgi_hide_header Set-Cookie;` so Cloud CDN (`cacheMode: USE_ORIGIN_HEADERS`) caches public static assets without caching session cookies.
-   - Private file locations (`/pluginfile.php`, `/draftfile.php`) must enforce `add_header Cache-Control "private, no-store, no-cache, must-revalidate" always;`.
-7. **Preserve NGINX & PHP-FPM Container Tuning**:
-   - Do not revert `worker_processes auto;` / `worker_connections 2048;` in `4-moodle-image/config/nginx/nginx.conf`, `pm = ondemand` / `pm.max_children = 8` in `4-moodle-image/config/php83/fpm-pool.conf`, or the OPcache / upload limits in `4-moodle-image/config/php83/php.ini`.
-8. **Preserve Multi-Stage `gnu-libiconv` (`preloadable_libiconv.so`), Composer, and Moosh `1.51`**:
-   - In `4-moodle-image/Dockerfile`, keep the `iconv-builder` stage (`libiconv-1.18`), `ENV LD_PRELOAD=/usr/lib/preloadable_libiconv.so`, `composer install --no-dev --classmap-authoritative`, and `local_redislock`.
+   - In `4-moodle-image-builder/base/opt/setup_moodle.sh`, the `sed -i` overrides for `PHP_MEMORY_LIMIT`, `UPLOAD_MAX_FILESIZE`, `POST_MAX_SIZE`, `PHP_MAX_EXECUTION_TIME`, `PHP_MAX_INPUT_TIME`, `CLIENT_MAX_BODY_SIZE`, and `PHP_FPM_MAX_CHILDREN` must execute immediately after `envsubst`, before NGINX and PHP-FPM start.
+6. **Preserve Moodle 5.1+ `/public` Webroot (`MDL-83424`), Router (`r.php`), and Cloud CDN Headers**:
+   - Keep Moodle 5.1+ `/public` auto-detection, `try_files` `/r.php` routing, `location ^~ /localcachedir/` & `location ^~ /dataroot/`, `fastcgi_hide_header Set-Cookie;` on public static loaders, and `Cache-Control: private, no-store, no-cache, must-revalidate` on `/pluginfile.php` & `/draftfile.php`.
+7. **Preserve NGINX & PHP-FPM Container Tuning & Guaranteed QoS**:
+   - Keep `fastcgi_request_buffering off;`, `fpm-status`/`fpm-ping` loopback ACLs (`allow 127.0.0.1; deny all;`), `Guaranteed` QoS (`1000m`/`2Gi`), and zero-DB-load `/healthz` probes.
+8. **Preserve Multi-Stage `gnu-libiconv` (`preloadable_libiconv.so`), Composer, and `local_redislock`**:
+   - In `4-moodle-image-builder/Dockerfile.nginx`, keep the `iconv-builder` stage (`libiconv-1.18`), `ENV LD_PRELOAD=/usr/lib/preloadable_libiconv.so`, `composer install --no-dev --classmap-authoritative`, and `local_redislock`.
 9. **Keep `PRs` Atomic and Linear on `main`**:
    - Never combine unrelated infrastructure, runtime, and documentation changes into a single monolithic PR. Target `main` directly (`delete_branch_on_merge` is enabled on this repository).
 10. **Never Delete `.jules/sentinel.md` Entries**:
-    - Append new security learnings chronologically to `.jules/sentinel.md` without deleting prior entries.
+    - Treat `.jules/sentinel.md` as read-only historical record; never delete prior entries.
 
 ---
 
 ## 3. Verification & Test Suite (Run Before Every Commit / PR)
 
-Always run these verification commands locally before committing or submitting a session via Jules:
+Always run these verification commands locally before committing or opening a PR:
 
 ```bash
-# 1. Validate Bash syntax on all infrastructure & config generator scripts
-bash -n 0-infra/*.sh 5a-deployment-no-helm/create-config-files.sh
+# 1. Validate Bash syntax on all infrastructure & Kustomize overlay generator scripts
+bash -n 0-infra/*.sh 4-moodle-image-builder/build-nginx-based-image.sh k8s/create-overlay.sh
 
-# 2. Validate POSIX sh syntax on container entrypoint scripts
-sh -n 4-moodle-image/scripts/*.sh
+# 2. Validate POSIX sh syntax on container entrypoint & build scripts
+sh -n 4-moodle-image-builder/scripts/*.sh 4-moodle-image-builder/base/opt/*.sh
 
-# 3. Validate all Kubernetes YAML manifests (accounting for template placeholders)
-python3 -c '
-import glob, yaml
-for f in sorted(glob.glob("**/*.yaml", recursive=True)):
-    if f.startswith("openwiki/") or f.startswith("graphify-out/"):
-        continue
-    raw = open(f).read().replace("<CERT-LIST>", "[moodle-managed-cert]")
-    list(yaml.safe_load_all(raw))
-print("All YAML manifests valid!")
-'
+# 3. Validate all Kustomize overlays render cleanly
+for overlay in k8s/base k8s/overlays/default k8s/overlays/regional-pd k8s/overlays/production-ha k8s/overlays/sample-pt-br; do
+  kubectl kustomize "$overlay" >/dev/null
+done
 
 # 4. Run the automated verification and edge-case test suite
 ./tests/verify-scripts-and-configs.sh
@@ -82,27 +72,3 @@ print("All YAML manifests valid!")
 #    mandatory when changing 4-moodle-image-builder/Dockerfile.nginx or its Alpine base image
 CONTAINER_CLI=podman ./tests/smoke-test-container-image.sh
 ```
-
----
-
-## 4. Using the Jules CLI (`@google/jules`) with This Repository
-
-The official Jules CLI (`@google/jules`, `https://jules.google/docs/cli/reference`) is installed and can be used to dispatch scoped tasks that automatically inherit `AGENTS.md` and `.jules/sentinel.md`:
-
-```bash
-# Verify Jules CLI installation and authentication
-jules version
-jules login
-
-# List connected repositories and active sessions
-jules remote list --repo
-jules remote list --session
-
-# Start a scoped, atomic session on google/moodle-on-gcp (always keep tasks small and atomic)
-jules remote new --repo google/moodle-on-gcp --session "<concise-atomic-task-description>"
-
-# Pull or apply a completed session patch locally for verification before creating a PR
-jules remote pull --session <SESSION_ID>
-jules teleport <SESSION_ID>
-```
-

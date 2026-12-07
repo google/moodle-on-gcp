@@ -8,7 +8,7 @@ This document highlights the steps needed to both create a new Google Cloud-mana
 
 The very first step is to replace values of a key variable in the `google-managed-ssl-certificate.yaml`, as follows.
 
-1. Browse into directory `7-ssl-certificate-and-redirect`.
+1. Browse into directory `k8s/components/ssl-redirect`.
 
 2. Replace the contents of the `google-managed-ssl-certificate.yaml` to either your given Load Balancer's IP Address to use .nip.io domain or your very own hostname.
 
@@ -25,7 +25,7 @@ If decided to go with nip.io domain, use the following command:
     ```
     MY_MOODLE_PUBLIC_IP_ADDRESS=$(gcloud compute addresses describe moodle-ingress-ip --global --format='get(address)')
 
-    sed -i "s/<YOUR-LB-EXTERNAL-IP>/$MY_MOODLE_PUBLIC_IP_ADDRESS/g" 7-ssl-certificate-and-redirect/google-managed-ssl-certificate.yaml
+    sed -i "s/<YOUR-LB-EXTERNAL-IP>/$MY_MOODLE_PUBLIC_IP_ADDRESS/g" k8s/components/ssl-redirect/managed-certificate.yaml
     ```
 
 If you have your own domain, use the following command:
@@ -43,7 +43,7 @@ If you have your own domain, use the following command:
     ```
     MY_HOSTNAME="www.somesite.com"
 
-    sed -i "s/moodle.<YOUR-LB-EXTERNAL-IP>.nip.io/$MY_HOSTNAME/g" 7-ssl-certificate-and-redirect/google-managed-ssl-certificate.yaml
+    sed -i "s/moodle.<YOUR-LB-EXTERNAL-IP>.nip.io/$MY_HOSTNAME/g" k8s/components/ssl-redirect/managed-certificate.yaml
     ```
 
 3. From the command line, execute the following command line to apply the changes in the cluster.

@@ -26,7 +26,7 @@ Below you can find the documentation that outlines all the different aspects rel
    6. [Deploying Moodle's namespace](docs/deploying-namespace.md)
    7. [Deploying a persistent volume claim](docs/deploying-persistent-volume-claim.md)
    8. [Building Moodle's container image](docs/building-moodle-image.md)
-   9. [Installing Moodle with YAML files (Recommended)](docs/install-moodle-nginx.md)
+   9. [Deploying Moodle with Kustomize (`k8s/`, Recommended)](k8s/README.md) & [NGINX + PHP 8.3 deployment guide](docs/install-moodle-nginx.md)
    10. [Deploying backend config](docs/deploying-backend-config.md)
    11. [Configuring Cloud CDN and dedicated upload pods](docs/configuring-cloud-cdn.md)
    12. [Configuring SSL and forcing HTTPS redirect](docs/provisioning-certificate-forcing-https.md)

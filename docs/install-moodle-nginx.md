@@ -1,26 +1,21 @@
 # Deploying Moodle in GKE with the NGINX + PHP 8.3 Image
 
-1. Generate the Kubernetes manifests from `0-infra/envs.sh` (which also prompts optionally for your SMTP password and renders storage and upload manifests):
+1. Generate a gitignored Kustomize overlay (`k8s/overlays/local/`) from `0-infra/envs.sh` (which also prompts optionally for your SMTP password and enables the matching storage, uploads, SSL, or ProxySQL components):
 
 ```bash
-./5a-deployment-no-helm/create-config-files.sh
+./k8s/create-overlay.sh
 ```
 
-2. Populate your Cloud SQL, Redis, and Load Balancer IP addresses in `5a-deployment-no-helm/moodle-configmap-nginx.yaml` and `5a-deployment-no-helm/moodle-configmap-nginx-uploads.yaml`, and populate your MySQL and Moodle admin passwords in `5a-deployment-no-helm/moodle-secret.yaml`.
+2. Populate your Cloud SQL, Redis, and Load Balancer IP addresses in `k8s/overlays/local/` (or directly in `k8s/base/moodle-configmap.yaml` and `k8s/base/moodle-secrets.yaml` if applying one of the built-in overlays such as `k8s/overlays/default`, `k8s/overlays/production-ha`, `k8s/overlays/regional-pd`, or `k8s/overlays/sample-pt-br`).
 
-11. Apply the Secrets, ConfigMaps, Deployments, and Services:
+3. Preview and apply the rendered Kustomize overlay with a single command:
 
 ```bash
-kubectl apply -f 5a-deployment-no-helm/moodle-externaldb-secret.yaml
-kubectl apply -f 5a-deployment-no-helm/moodle-password-secret.yaml
-kubectl apply -f 5a-deployment-no-helm/moodle-optional-secrets.yaml
-kubectl apply -f 5a-deployment-no-helm/moodle-configmap-nginx.yaml
-kubectl apply -f 5a-deployment-no-helm/moodle-configmap-nginx-uploads.yaml
-kubectl apply -f 5a-deployment-no-helm/moodle-deployment-nginx.yaml
-kubectl apply -f 5a-deployment-no-helm/moodle-deployment-nginx-uploads.yaml
-kubectl apply -f 5a-deployment-no-helm/moodle-service.yaml
-kubectl apply -f 5a-deployment-no-helm/moodle-service-uploads.yaml
+kubectl kustomize k8s/overlays/local
+kubectl apply -k k8s/overlays/local
 ```
+
+> See [`k8s/README.md`](../k8s/README.md) for the full list of Kustomize components (`storage-filestore`, `storage-regional-pd`, `uploads`, `ssl-redirect`, `proxysql`, `ingress-nginx`) and overlays.
 
 ## High-Concurrency Scaling (100k–300k+ Concurrent Users)
 
@@ -28,10 +23,10 @@ kubectl apply -f 5a-deployment-no-helm/moodle-service-uploads.yaml
    - Both `moodle-deployment` and `moodle-deployment-uploads` set `requests == limits` (`cpu: 1000m`, `memory: 2Gi`). On GKE Autopilot, matching `requests` and `limits` guarantees `Guaranteed` QoS (preventing memory eviction under node pressure and ensuring HorizontalPodAutoscaler `averageUtilization: 75` scales accurately against the pod's true 1 vCPU capacity without CFS CPU throttling across the 8 PHP-FPM workers).
 2. **Redis Binary Serialization & `zstd` Compression**:
    - `4-moodle-image-builder/config.php.template` enables `php83-pecl-igbinary` (`$CFG->session_redis_serializer_use_igbinary = true`) and `php83-pecl-zstd` (`$CFG->session_redis_compressor = 'zstd'`), reducing Redis session/MUC payload sizes by ~55% and cutting serialization CPU overhead by 4x.
-3. **Optional ProxySQL Connection Multiplexing (`5a-deployment-no-helm/moodle-proxysql.yaml`)**:
+3. **Optional ProxySQL Connection Multiplexing (`k8s/components/proxysql/moodle-proxysql.yaml`)**:
    - For extreme load tests or large-scale production deployments where hundreds of PHP-FPM workers could exhaust Cloud SQL's `max_connections`, deploy the optional ProxySQL tier:
      ```bash
-     kubectl apply -f 5a-deployment-no-helm/moodle-proxysql.yaml
+     kubectl apply -f k8s/components/proxysql/moodle-proxysql.yaml
      ```
    - Point Moodle pods to `moodle-proxysql` on port `6033` (and optionally set `DB_PERSIST: "true"` so PHP-FPM keeps persistent connections to the local ProxySQL service while ProxySQL multiplexes queries over a bounded pool of `200` backend Cloud SQL connections).
 
@@ -68,7 +63,7 @@ In `4-moodle-image-builder/base/opt/entrypoint.sh`, `/opt/setup_moodle.sh` execu
 
 ### Declarative Zero-Loop Core Auto-Upgrade (`MOODLE_AUTOUPGRADE`)
 
-By default, `MOODLE_AUTOUPGRADE` is set to `'false'` in `5a-deployment-no-helm/moodle-configmap-nginx.yaml` (and `'false'` in `moodle-configmap-nginx-uploads.yaml`) so third-party plugin compatibility can be validated before upgrading an existing cluster.
+By default, `MOODLE_AUTOUPGRADE` is set to `'false'` in `k8s/base/moodle-configmap.yaml` (inherited automatically by both standard web pods and dedicated upload pods) so third-party plugin compatibility can be validated before upgrading an existing cluster.
 
 When `MOODLE_AUTOUPGRADE: 'true'` is enabled in `moodle-configmap` (`4-moodle-image-builder/base/opt/moodle_autoupgrade_lib.sh`):
 

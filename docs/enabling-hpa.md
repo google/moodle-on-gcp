@@ -15,8 +15,8 @@ gcloud container clusters get-credentials <GKE-NAME> \
 2. Apply the HPA manifests for the primary Moodle deployment and the dedicated upload deployment:
 
 ```bash
-kubectl apply -f 9-hpa/moodle-hpa.yaml
-kubectl apply -f 9-hpa/moodle-uploads-hpa.yaml
+kubectl apply -f k8s/base/hpa.yaml
+kubectl apply -f k8s/components/uploads/hpa-uploads.yaml
 ```
 
 3. Verify that both HPA configurations were applied:

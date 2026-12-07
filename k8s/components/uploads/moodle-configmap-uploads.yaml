@@ -1,0 +1,28 @@
+# Copyright 2022 Google LLC
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+---
+# Upload-specific NGINX and PHP-FPM overrides for moodle-deployment-uploads.
+# All shared Moodle, DB, Redis, and SMTP settings are inherited from moodle-configmap.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: moodle-configmap-uploads
+  namespace: moodle
+data:
+  CLIENT_MAX_BODY_SIZE: "10G"
+  UPLOAD_MAX_FILESIZE: "10G"
+  POST_MAX_SIZE: "10G"
+  PHP_MAX_EXECUTION_TIME: "3600"
+  PHP_MAX_INPUT_TIME: "3600"
+  PHP_MEMORY_LIMIT: "1024M"
+  PHP_FPM_MAX_CHILDREN: "1"

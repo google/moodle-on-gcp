@@ -37,15 +37,15 @@ It will do the following tasks for you in automated fashion:
 
   ## 3. Build your new nginx based image
 
-  The NGINX provided image will do most of the manual work used to be done in the Bitnami version, so, when building it, make sure to populate the proper configmap values, more on that can be found in its [sample file](../5a-deployment-no-helm/moodle-configmap-nginx-sample.yaml).
+  The NGINX provided image will do most of the manual work used to be done in the Bitnami version, so, when building it, make sure to populate the proper configmap values, more on that can be found in its [sample file](../k8s/overlays/sample-pt-br/moodle-configmap-patch.yaml).
 
-  Make sure to leave the env vars blank in the [Dockerfile.nginx](../4-moodle-image-builder/Dockerfile.nginx) file, as, these are left for compatiblity/documentation purposes only, as, in Kubernetes, those env vars will come from its [configmap file](../5a-deployment-no-helm/moodle-configmap-nginx.yaml) and secrets listed in the [raw vanila yaml files (not helm based)](../5a-deployment-no-helm/).
+  Make sure to leave the env vars blank in the [Dockerfile.nginx](../4-moodle-image-builder/Dockerfile.nginx) file, as, these are left for compatiblity/documentation purposes only, as, in Kubernetes, those env vars will come from its [configmap file](../k8s/base/moodle-configmap.yaml) and secrets listed in the [raw vanila yaml files (not helm based)](../k8s/).
 
   Once the image is built successfuly, make sure to pick up the whole path to the image, including the Artifact Registry hostname. To make it easier, look over at the docker pull command in the Artifact Registry image details, the whole URL can be picked up from there, including the current tag of the image just built minutes ago.
 
   - The given full Image URL should look like this: $LOCATION-docker.pkg.dev/$PROJECT_ID/moodle-filestore/moodle-nginx:$BUILD_ID
 
-  Edit the [deployment file](../5a-deployment-no-helm/moodle-deployment-nginx.yaml) and update the `image:` entry with your freshly built one, including its tag.
+  Edit the [deployment file](../k8s/base/moodle-deployment.yaml) and update the `image:` entry with your freshly built one, including its tag.
 
   ## 4. For when you come from a previous Bitnami deployment and you are not doing a fresh install
 
@@ -67,15 +67,15 @@ It will do the following tasks for you in automated fashion:
 
   We recommend adding the .moodle-autoupgrade file.
 
-  When editing the [configmap](../5a-deployment-no-helm/moodle-configmap-nginx.yaml) file, ensure that the values you are using, either matches the existing previous version (Bitnami), or if using a fresh install, follow our recommendations in the given documentation [here](../docs/repository-organization.md) and look for the configmap part.
+  When editing the [configmap](../k8s/base/moodle-configmap.yaml) file, ensure that the values you are using, either matches the existing previous version (Bitnami), or if using a fresh install, follow our recommendations in the given documentation [here](../docs/repository-organization.md) and look for the configmap part.
 
-  Once you are ready with these changes you can proceed with running these 5 commands in the given order wirhin the raw yaml files folder [../5a-deployment-no-helm/](../5a-deployment-no-helm/):
+  Once you are ready with these changes, generate your local Kustomize overlay (`./k8s/create-overlay.sh`) and apply the cluster resources together with:
 
-  - `kubectl apply -f moodle-configmap-nginx.yaml`
-  - `kubectl apply -f moodle-externaldb-secret.yaml`
-  - `kubectl apply -f moodle-password-secret.yaml`
-  - `kubectl apply -f moodle-service.yaml`
-  - `kubectl apply -f moodle-deployment-nginx.yaml`
+  ```sh
+  kubectl apply -k k8s/overlays/local
+  ```
+
+  (Or, if applying base manifests individually: `k8s/base/moodle-configmap.yaml`, `k8s/base/moodle-secrets.yaml`, `k8s/base/moodle-service.yaml`, and `k8s/base/moodle-deployment.yaml`.)
 
   After this, make sure your POD is running, and **with just a single replica**. Later on you will be able to apply the HPA back on.
 
@@ -122,7 +122,7 @@ You can also get the latest tar.gz from MOODLE's github repo and extract it to t
 
 For moosh (Moodle Shell), we add it to the image as a convenience, and, control its installation state with **($MOODLE_ROOT/moodledata/moosh/.installed)** dotfile.
 
-Note that if errors occur you will have to debug it and ensure that you listed the proper ENV vars in [moodle-configmap-nginx.yaml](../5a-deployment-no-helm/moodle-configmap-nginx.yaml) file.
+Note that if errors occur you will have to debug it and ensure that you listed the proper ENV vars in [k8s/base/moodle-configmap.yaml](../k8s/base/moodle-configmap.yaml) file.
 
 Some important notes and considerations:
 
@@ -136,7 +136,7 @@ Some important notes and considerations:
 
 If everything runs fine, you can point your browser to the same value set in `SITE_URL` env var, to browse your moodle installation.
 
-Make sure to use the username set in `MOODLE_USERNAME` env var and the password set in the Kubernetes Secret [moodle-password-secret.yaml](../5a-deployment-no-helm/moodle-password-secret.yaml).
+Make sure to use the username set in `MOODLE_USERNAME` env var and the password set in the Kubernetes Secret [moodle-password-secret.yaml](../k8s/base/moodle-secrets.yaml).
 
 Note #1: On a frehs install, We do install some plugins using `moosh` (Moodle Shell), such as `tool_opcache`, `report_benchmark` and we may introduce others in the future. We also adjust Redis mapping in Application and Session stores.
 

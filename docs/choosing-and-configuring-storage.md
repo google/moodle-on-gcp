@@ -68,37 +68,35 @@ export PD_DISK_TYPE="pd-balanced"     # pd-balanced, pd-ssd, pd-standard
 export PD_DISK_SIZE="200Gi"
 export PD_ACCESS_MODE="ReadWriteOnce"
 
-# Kubernetes PV and PVC sizes (rendered by 5a-deployment-no-helm/create-config-files.sh)
+# Kubernetes PV and PVC sizes (rendered by k8s/create-overlay.sh)
 export PV_STORAGE_SIZE="${FILESTORE_CAPACITY}"
 export PVC_STORAGE_SIZE="300Gi"
 export PVC_LIMIT_STORAGE_SIZE="500Gi"
 ```
 
-When you run `5a-deployment-no-helm/create-config-files.sh`, it automatically updates:
-- `1-pv/pv-filestore.yaml` and `3-pvc/pvc-filestore.yaml`
-- `1-pv/storageclass-regional-pd.yaml`, `1-pv/pv-regional-pd.yaml`, and `3-pvc/pvc-regional-pd.yaml`
-- `5a-deployment-no-helm/moodle-deployment-nginx.yaml` (setting `claimName: pvc-filestore` or `claimName: pvc-regional-pd` based on `STORAGE_TYPE`)
+When you run `./k8s/create-overlay.sh`, it generates `k8s/overlays/local/` with:
+- the matching storage component (`k8s/components/storage-filestore` or `k8s/components/storage-regional-pd`) based on `STORAGE_TYPE`
+- PV/PVC size, Filestore IP/share, or Regional PD disk/zone patches derived from `0-infra/envs.sh`
+- `storage-regional-pd` automatically switching `moodle-deployment` to `replicas: 1`, `strategy.type: Recreate`, `claimName: pvc-regional-pd`, and removing `moodle-hpa` (and disabling `uploads`, which requires `RWX`)
 
 ---
 
 ## 3. Deploying Regional Replicated Persistent Disk (`regional-pd`) in GKE
 
-You can deploy Regional Replicated Persistent Disks in GKE using either **Static Provisioning** (with the disk created by `0-infra/infra-creation.sh`) or **Dynamic Provisioning** (via `StorageClass`):
+You can deploy Regional Replicated Persistent Disks in GKE using either the Kustomize overlay (`k8s/overlays/regional-pd` or `k8s/overlays/local` generated with `STORAGE_TYPE="regional-pd"`) or standalone manifests:
 
 ### Option A: Static Provisioning (Pre-created Disk via `0-infra/infra-creation.sh`)
 ```bash
-kubectl apply -f 1-pv/pv-regional-pd.yaml
-kubectl apply -f 2-namespace/moodle-namespace.yaml
-kubectl apply -f 3-pvc/pvc-regional-pd.yaml
+# Recommended: apply the full Kustomize overlay
+kubectl apply -k k8s/overlays/local
+# Or apply the built-in regional-pd overlay directly after updating placeholders
+kubectl apply -k k8s/overlays/regional-pd
 ```
 
 ### Option B: Dynamic Provisioning (via GKE CSI `StorageClass`)
 If you prefer GKE to dynamically create the Regional Replicated Persistent Disk when the PVC is claimed:
 1. Apply the Regional PD `StorageClass`:
    ```bash
-   kubectl apply -f 1-pv/storageclass-regional-pd.yaml
+   kubectl apply -f k8s/components/storage-regional-pd/storageclass-regional-pd.yaml
    ```
-2. In `3-pvc/pvc-regional-pd.yaml`, set `storageClassName: moodle-regional-pd` and omit `volumeName: pv-regional-pd`, then apply:
-   ```bash
-   kubectl apply -f 3-pvc/pvc-regional-pd.yaml
-   ```
+2. Patch `pvc-regional-pd` in your overlay (or edit `k8s/components/storage-regional-pd/pvc-regional-pd.yaml`) to set `storageClassName: moodle-regional-pd` and omit `volumeName: pv-regional-pd`, then apply with `kubectl apply -k`.
