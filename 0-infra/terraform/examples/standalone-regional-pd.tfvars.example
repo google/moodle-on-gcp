@@ -1,0 +1,73 @@
+# Copyright 2026 Google LLC
+# Licensed under the Apache License, Version 2.0 (the "License");
+#
+# Low-cost Standalone VPC example:
+# - Dedicated VPC, subnet, Cloud NAT, and Private Service Access
+# - GKE Autopilot (private nodes)
+# - Cloud SQL for MySQL 8.4 (zonal)
+# - Memorystore for Redis (Basic 1 GB with AUTH)
+# - Regional Replicated Persistent Disk (200 GB across two zones)
+# - deletion_protection = false for easy lab/PoC teardown
+
+project_id = "<YOUR-PROJECT-ID>"
+region     = "<YOUR-PREFERED-REGION>"
+prefix     = "moodle"
+
+network_mode = "standalone"
+
+standalone_network_config = {
+  vpc_name                = "<YOUR-VPC-NAME>"
+  subnet_name             = "<YOUR-SUBNET-NAME>"
+  subnet_cidr             = "10.10.0.0/24"
+  gke_pods_range_name     = "pod-range-gke-1"
+  gke_pods_cidr           = "10.168.0.0/14"
+  gke_services_range_name = "svc-range-gke-1"
+  gke_services_cidr       = "10.172.0.0/19"
+  enable_cloud_nat        = true
+}
+
+gke_config = {
+  cluster_name            = "<YOUR-GKE-CLUSTER-NAME>"
+  mode                    = "autopilot"
+  release_channel         = "STABLE"
+  master_ipv4_cidr_block  = "10.10.1.0/28"
+  enable_private_endpoint = false
+  deletion_protection     = false
+}
+
+database_config = {
+  enabled             = true
+  instance_name       = "<YOUR-MYSQL-INSTANCE-NAME>"
+  engine              = "mysqli"
+  mysql_version       = "MYSQL_8_4"
+  tier                = "db-custom-2-7680"
+  availability_type   = "ZONAL"
+  database_name       = "<YOUR-MOODLE-DB-NAME>"
+  deletion_protection = false
+}
+
+redis_config = {
+  mode                = "instance"
+  instance_name       = "<YOUR-REDIS-CACHE-NAME>"
+  tier                = "BASIC"
+  memory_size_gb      = 1
+  redis_version       = "REDIS_7_2"
+  auth_enabled        = true
+  deletion_protection = false
+}
+
+storage_config = {
+  type                = "regional-pd"
+  pd_disk_name        = "<YOUR-REGIONAL-PD-NAME>"
+  pd_disk_type        = "pd-balanced"
+  pd_disk_size_gb     = 200
+  deletion_protection = false
+}
+
+platform_config = {
+  create_artifact_registry = true
+  artifact_registry_name   = "moodle-images"
+  create_global_static_ip  = true
+  global_static_ip_name    = "moodle-ingress-ip"
+  create_jumpbox           = false
+}

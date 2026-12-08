@@ -10,6 +10,7 @@ First step to perform. Shell scripts that provision and manage Moodle's underlyi
 * [`envs.sh`](../0-infra/envs.sh): Environment variables consumed by all infrastructure scripts and `k8s/create-overlay.sh`.
 * [`infra-creation.sh`](../0-infra/infra-creation.sh): Provisions VPC, Cloud NAT, GKE (`autopilot` or `standard`), Cloud SQL (`MYSQL_8_4` or `POSTGRES_16`), Memorystore for Redis / Redis Cluster, Filestore or Regional Replicated Persistent Disk, Artifact Registry, and an optional Jumpbox.
 * [`infra-pause.sh`](../0-infra/infra-pause.sh) / [`infra-resume.sh`](../0-infra/infra-resume.sh) / [`infra-destroy.sh`](../0-infra/infra-destroy.sh): Lifecycle management scripts for pausing, resuming, or tearing down non-production environments.
+* [`terraform/`](../0-infra/terraform/README.md): Modular Terraform implementation following Cloud Foundation Fabric (CFF) conventions (`modules/network`, `modules/gke`, `modules/database`, `modules/redis`, `modules/storage`, `modules/platform`), supporting both Standalone VPC and pre-provisioned Shared VPC (`network_mode = "standalone" | "shared_vpc"`), plus `scripts/preflight-shared-vpc.sh`, `scripts/teardown.sh`, and offline `tests/moodle_infra.tftest.hcl`.
 
 ---
 

@@ -1,0 +1,75 @@
+# Copyright 2026 Google LLC
+# Licensed under the Apache License, Version 2.0 (the "License");
+#
+# Enterprise Pre-Provisioned Shared VPC example:
+# - Consumes an existing Host Project Shared VPC and GKE subnet (read-only)
+# - Zero Host Project mutations by default (manage_shared_vpc_iam = false)
+# - Safe teardown: terraform destroy removes only Service Project Moodle resources
+#   and never touches the Host Project VPC, subnetwork, Cloud NAT, or PSA peering.
+#
+# Before running `terraform apply`, validate Shared VPC attachment and secondary ranges:
+#   ./0-infra/terraform/scripts/preflight-shared-vpc.sh --var-file 0-infra/terraform/terraform.tfvars
+
+project_id = "<YOUR-SERVICE-PROJECT-ID>"
+region     = "<YOUR-PREFERED-REGION>"
+prefix     = "moodle"
+
+network_mode = "shared_vpc"
+
+shared_vpc_config = {
+  host_project_id             = "<YOUR-HOST-PROJECT-ID>"
+  network_name                = "<YOUR-SHARED-VPC-NAME>"
+  gke_subnet_name             = "<YOUR-SHARED-SUBNET-NAME>"
+  gke_pods_range_name         = "pod-range-gke-1"
+  gke_services_range_name     = "svc-range-gke-1"
+  filestore_reserved_ip_range = "<YOUR-HOST-FILESTORE-PSA-RANGE>"
+  manage_shared_vpc_iam       = false
+}
+
+gke_config = {
+  cluster_name            = "<YOUR-GKE-CLUSTER-NAME>"
+  mode                    = "autopilot"
+  release_channel         = "STABLE"
+  master_ipv4_cidr_block  = "10.10.1.0/28"
+  enable_private_endpoint = false
+  deletion_protection     = false
+}
+
+database_config = {
+  enabled             = true
+  instance_name       = "<YOUR-MYSQL-INSTANCE-NAME>"
+  engine              = "mysqli"
+  mysql_version       = "MYSQL_8_4"
+  tier                = "db-custom-2-7680"
+  availability_type   = "ZONAL"
+  database_name       = "<YOUR-MOODLE-DB-NAME>"
+  deletion_protection = false
+}
+
+redis_config = {
+  mode                = "instance"
+  instance_name       = "<YOUR-REDIS-CACHE-NAME>"
+  tier                = "STANDARD_HA"
+  memory_size_gb      = 2
+  redis_version       = "REDIS_7_2"
+  connect_mode        = "PRIVATE_SERVICE_ACCESS"
+  auth_enabled        = true
+  deletion_protection = false
+}
+
+storage_config = {
+  type                  = "filestore"
+  filestore_name        = "<YOUR-FILESTORE-NAME>"
+  filestore_tier        = "BASIC_SSD"
+  filestore_share_name  = "moodleshare"
+  filestore_capacity_gb = 2560
+  deletion_protection   = false
+}
+
+platform_config = {
+  create_artifact_registry = true
+  artifact_registry_name   = "moodle-images"
+  create_global_static_ip  = true
+  global_static_ip_name    = "moodle-ingress-ip"
+  create_jumpbox           = false
+}

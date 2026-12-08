@@ -7,3 +7,17 @@ graphify-out/
 openwiki/
 __pycache__/
 *.pyc
+
+# ignore Terraform working directories, state files, and local variable overrides
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraform.lock.hcl
