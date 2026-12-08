@@ -21,7 +21,7 @@ Below you can find the documentation that outlines all the different aspects rel
    1. [Pre-requisites](docs/pre-requisites.md)
    2. [File "env.sh"](docs/file-env-sh.md)
    3. [Choosing and configuring storage (Filestore vs. Regional Replicated Persistent Disk)](docs/choosing-and-configuring-storage.md)
-   4. [Deploying infrastructure](docs/deploying-infrastructure.md)
+   4. [Deploying infrastructure (`gcloud` scripts)](docs/deploying-infrastructure.md) & [Modular Terraform (CFF pattern, Standalone & Shared VPC)](0-infra/terraform/README.md)
    5. [Deploying persistent volume](docs/deploying-persistent-volume.md)
    6. [Deploying Moodle's namespace](docs/deploying-namespace.md)
    7. [Deploying a persistent volume claim](docs/deploying-persistent-volume-claim.md)

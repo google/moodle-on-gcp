@@ -1,0 +1,83 @@
+# Copyright 2026 Google LLC
+# Licensed under the Apache License, Version 2.0 (the "License");
+#
+# Production High-Availability Standalone VPC example:
+# - Dedicated VPC, subnet, Cloud NAT, PSA ranges, and Redis Cluster PSC subnet
+# - GKE Autopilot (private nodes, master authorized networks)
+# - Cloud SQL for MySQL 8.4 (REGIONAL HA + Read Replica)
+# - Memorystore for Redis Cluster (3 shards, 1 replica per shard)
+# - Cloud Filestore REGIONAL tier (multi-zone HA ReadWriteMany NFS)
+# - deletion_protection = true across stateful resources and GKE
+
+project_id = "<YOUR-PROJECT-ID>"
+region     = "<YOUR-PREFERED-REGION>"
+prefix     = "moodle-prod"
+
+network_mode = "standalone"
+
+standalone_network_config = {
+  vpc_name                = "<YOUR-VPC-NAME>"
+  subnet_name             = "<YOUR-SUBNET-NAME>"
+  subnet_cidr             = "10.10.0.0/24"
+  gke_pods_range_name     = "pod-range-gke-1"
+  gke_pods_cidr           = "10.168.0.0/14"
+  gke_services_range_name = "svc-range-gke-1"
+  gke_services_cidr       = "10.172.0.0/19"
+  enable_cloud_nat        = true
+  redis_cluster_psc_cidr  = "10.14.0.0/24"
+}
+
+gke_config = {
+  cluster_name            = "<YOUR-GKE-CLUSTER-NAME>"
+  mode                    = "autopilot"
+  release_channel         = "STABLE"
+  master_ipv4_cidr_block  = "10.10.1.0/28"
+  enable_private_endpoint = false
+  deletion_protection     = true
+  master_authorized_networks = [
+    {
+      cidr_block   = "<YOUR-ADMIN-CIDR>/32"
+      display_name = "admin-workstation"
+    }
+  ]
+}
+
+database_config = {
+  enabled              = true
+  instance_name        = "<YOUR-MYSQL-INSTANCE-NAME>"
+  engine               = "mysqli"
+  mysql_version        = "MYSQL_8_4"
+  tier                 = "db-custom-4-15360"
+  availability_type    = "REGIONAL"
+  disk_size_gb         = 100
+  database_name        = "<YOUR-MOODLE-DB-NAME>"
+  read_replica_enabled = true
+  read_replica_tier    = "db-custom-2-7680"
+  deletion_protection  = true
+}
+
+redis_config = {
+  mode                  = "cluster"
+  cluster_name          = "<YOUR-REDIS-CLUSTER-NAME>"
+  cluster_shard_count   = 3
+  cluster_replica_count = 1
+  cluster_node_type     = "REDIS_STANDARD_SMALL"
+  deletion_protection   = true
+}
+
+storage_config = {
+  type                  = "filestore"
+  filestore_name        = "<YOUR-FILESTORE-NAME>"
+  filestore_tier        = "REGIONAL"
+  filestore_share_name  = "moodleshare"
+  filestore_capacity_gb = 1024
+  deletion_protection   = true
+}
+
+platform_config = {
+  create_artifact_registry = true
+  artifact_registry_name   = "moodle-images"
+  create_global_static_ip  = true
+  global_static_ip_name    = "moodle-ingress-ip"
+  create_jumpbox           = true
+}

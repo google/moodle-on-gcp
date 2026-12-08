@@ -11,7 +11,7 @@ This file configures coding agents working on `google/moodle-on-gcp`.
 
 | Directory | Purpose | Key Files |
 | :--- | :--- | :--- |
-| `0-infra/` | GCP VPC, NAT, GKE (`autopilot` / `standard`), Cloud SQL, Filestore, Regional PD, Memorystore (`redis` & `redis-cluster`), Jumpbox, and lifecycle (`pause`/`resume`/`destroy`) scripts (`#!/bin/bash`, `set -eo pipefail`). | `0-infra/envs.sh`, `0-infra/infra-creation.sh`, `0-infra/infra-pause.sh`, `0-infra/infra-resume.sh`, `0-infra/infra-destroy.sh` |
+| `0-infra/` | Dual-mode GCP infrastructure: sequential `gcloud` lifecycle scripts (`envs.sh`, `infra-creation.sh`, `infra-pause.sh`, `infra-resume.sh`, `infra-destroy.sh`) and modular CFF-pattern Terraform (`0-infra/terraform/`, supporting Standalone VPC & pre-provisioned Shared VPC + safe teardown). | `0-infra/envs.sh`, `0-infra/infra-creation.sh`, `0-infra/infra-destroy.sh`, `0-infra/terraform/main.tf`, `0-infra/terraform/scripts/teardown.sh` |
 | `4-moodle-image-builder/` | Multi-stage Alpine `3.25` + PHP `8.3` + GNU `libiconv 1.18` (`preloadable_libiconv.so`) + Moodle `v5.2.6` + Moosh + `local_redislock` image, NGINX/PHP-FPM templates, modular `/opt/lib/` startup libraries, and coordinated SemVer updater. | `4-moodle-image-builder/Dockerfile.nginx`, `4-moodle-image-builder/base/opt/setup_moodle.sh`, `4-moodle-image-builder/base/opt/lib/01_runtime_config.sh`..`05_redis_muc_and_cron.sh`, `4-moodle-image-builder/scripts/update-moodle-semver.py` |
 | `k8s/` | Canonical Kustomize Kubernetes manifests (`base/`, reusable `components/`, ready-to-use `overlays/`) and local overlay generator script. | `k8s/base/moodle-configmap.yaml`, `k8s/base/moodle-deployment.yaml`, `k8s/components/`, `k8s/overlays/`, `k8s/create-overlay.sh` |
 | `docs/` | Deployment, storage, Cloud CDN, SSL, Redis, benchmarking, and security guides. | `docs/repository-organization.md`, `docs/install-moodle-nginx.md` |
@@ -55,7 +55,7 @@ Always run these verification commands locally before committing or opening a PR
 
 ```bash
 # 1. Validate Bash syntax on all infrastructure & Kustomize overlay generator scripts
-bash -n 0-infra/*.sh 4-moodle-image-builder/build-nginx-based-image.sh k8s/create-overlay.sh
+bash -n 0-infra/*.sh 0-infra/terraform/scripts/*.sh 4-moodle-image-builder/build-nginx-based-image.sh k8s/create-overlay.sh
 
 # 2. Validate POSIX sh syntax on container entrypoint, startup libraries & build scripts
 sh -n 4-moodle-image-builder/scripts/*.sh 4-moodle-image-builder/base/opt/*.sh 4-moodle-image-builder/base/opt/lib/*.sh

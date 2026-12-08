@@ -18,7 +18,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
 
 echo "=== [1/6] Validating Bash & POSIX sh syntax across all scripts ==="
-bash -n 0-infra/*.sh 4-moodle-image-builder/build-nginx-based-image.sh k8s/create-overlay.sh
+bash -n 0-infra/*.sh 0-infra/terraform/scripts/*.sh 4-moodle-image-builder/build-nginx-based-image.sh k8s/create-overlay.sh
 sh -n 4-moodle-image-builder/scripts/*.sh 4-moodle-image-builder/base/opt/*.sh 4-moodle-image-builder/base/opt/lib/*.sh
 echo "PASS: All shell scripts passed syntax validation."
 
@@ -549,7 +549,87 @@ if command -v kubectl >/dev/null 2>&1; then
     exit 1
   fi
 fi
-echo "PASS: Behavioral CLI tests for build, cleanup, pause, resume, and k8s/create-overlay.sh verified."
+# 5. Test 0-infra/terraform/scripts/preflight-shared-vpc.sh and teardown.sh with mocked CLIs
+cp -a "$REPO_ROOT/0-infra/terraform" "$MOCK_ROOT/0-infra/terraform"
+rm -rfv "$MOCK_ROOT/0-infra/terraform/.terraform" "$MOCK_ROOT/0-infra/terraform/.terraform.lock.hcl" >/dev/null 2>&1 || true
+
+cat > "$MOCK_ROOT/bin/gcloud_svpc" <<'SVPCEOF'
+#!/bin/bash
+if [[ "$*" == *"shared-vpc get-host-project"* ]]; then
+  echo "host-net-proj"
+elif [[ "$*" == *"networks describe"* ]]; then
+  echo "shared-vpc"
+elif [[ "$*" == *"subnets describe"* ]]; then
+  echo "${MOCK_SECONDARY_RANGES:-pod-range-gke-1;svc-range-gke-1}"
+elif [[ "$*" == *"projects describe"* ]]; then
+  echo "123456789012"
+elif [[ "$*" == *"subnets get-iam-policy"* ]]; then
+  echo "serviceAccount:service-123456789012@container-engine-robot.iam.gserviceaccount.com"
+fi
+SVPCEOF
+chmod +x "$MOCK_ROOT/bin/gcloud_svpc"
+mkdir -p "$MOCK_ROOT/bin_svpc"
+cp "$MOCK_ROOT/bin/gcloud_svpc" "$MOCK_ROOT/bin_svpc/gcloud"
+
+PATH="$MOCK_ROOT/bin_svpc:$PATH" bash "$MOCK_ROOT/0-infra/terraform/scripts/preflight-shared-vpc.sh" \
+  --service-project "svc-moodle-proj" \
+  --host-project "host-net-proj" \
+  --network "shared-vpc" \
+  --subnet "gke-subnet" \
+  --region "us-central1" >/dev/null
+
+if MOCK_SECONDARY_RANGES="pod-range-gke-1" PATH="$MOCK_ROOT/bin_svpc:$PATH" bash "$MOCK_ROOT/0-infra/terraform/scripts/preflight-shared-vpc.sh" \
+  --service-project "svc-moodle-proj" \
+  --host-project "host-net-proj" \
+  --network "shared-vpc" \
+  --subnet "gke-subnet" \
+  --region "us-central1" >/dev/null 2>&1; then
+  echo "FAIL: preflight-shared-vpc.sh must fail when services secondary range is missing." >&2
+  exit 1
+fi
+
+export TF_MOCK_LOG="$TMP_TEST_DIR/tf_mock.log"
+cat > "$MOCK_ROOT/bin/terraform" <<'TFEOF'
+#!/bin/bash
+echo "terraform $*" >> "$TF_MOCK_LOG"
+if [[ "$*" == *"state list"* ]]; then
+  printf '%s\n' "${MOCK_TF_STATE_LIST:-module.gke.google_container_cluster.autopilot[0]}"
+elif [[ "$*" == *"output -raw network_mode"* ]]; then
+  echo "${MOCK_TF_NETWORK_MODE:-shared_vpc}"
+elif [[ "$*" == *"output -raw gke_cluster_name"* ]]; then
+  echo "moodle-gke-test"
+elif [[ "$*" == *"output -raw gke_get_credentials_command"* ]]; then
+  echo "gcloud container clusters get-credentials moodle-gke-test --region us-central1 --project test-moodle-proj"
+elif [[ "$*" == *"show -json"* ]]; then
+  DEFAULT_SHOW='{"values":{"root_module":{"resources":[]}}}'
+  printf '%s\n' "${MOCK_TF_SHOW_JSON:-$DEFAULT_SHOW}"
+fi
+TFEOF
+chmod +x "$MOCK_ROOT/bin/terraform"
+
+# Teardown guard 1: blocks if Shared VPC state unexpectedly contains a managed VPC
+: > "$TF_MOCK_LOG"
+if MOCK_TF_NETWORK_MODE="shared_vpc" MOCK_TF_STATE_LIST="module.network.google_compute_network.vpc[0]" \
+  PATH="$MOCK_ROOT/bin:$PATH" bash "$MOCK_ROOT/0-infra/terraform/scripts/teardown.sh" --yes >/dev/null 2>&1; then
+  echo "FAIL: teardown.sh must abort if managed VPC exists in state while network_mode=shared_vpc." >&2
+  exit 1
+fi
+
+# Teardown guard 2: blocks if deletion_protection is still true in state
+if MOCK_TF_SHOW_JSON='{"values":{"root_module":{"child_modules":[{"resources":[{"mode":"managed","address":"module.gke.google_container_cluster.autopilot[0]","values":{"deletion_protection":true}}]}]}}}' \
+  PATH="$MOCK_ROOT/bin:$PATH" bash "$MOCK_ROOT/0-infra/terraform/scripts/teardown.sh" --yes >/dev/null 2>&1; then
+  echo "FAIL: teardown.sh must abort when deletion_protection is enabled in Terraform state." >&2
+  exit 1
+fi
+
+# Teardown happy path: --delete-k8s-workloads --yes deletes K8s namespace then runs terraform destroy
+: > "$TF_MOCK_LOG"
+: > "$KUBECTL_LOG"
+PATH="$MOCK_ROOT/bin:$PATH" bash "$MOCK_ROOT/0-infra/terraform/scripts/teardown.sh" --delete-k8s-workloads --yes >/dev/null
+grep -q "kubectl delete namespace moodle --wait=true --timeout=300s" "$KUBECTL_LOG"
+grep -q "destroy -auto-approve" "$TF_MOCK_LOG"
+
+echo "PASS: Behavioral CLI tests for build, cleanup, pause, resume, k8s/create-overlay.sh, and Terraform lifecycle scripts verified."
 
 echo "=== [6/6] Verifying repository guardrails (AGENTS.md) ==="
 grep -q '"<YOUR-PROJECT-ID>"' 0-infra/envs.sh
@@ -626,4 +706,24 @@ for dep_yaml in k8s/base/moodle-deployment.yaml k8s/components/uploads/moodle-de
   grep -q '/tmp/run/php8.3-fpm-moodle.sock' "$dep_yaml"
 done
 grep -q 'MOODLE_ENABLE_IN_POD_CRON: "false"' k8s/components/uploads/moodle-configmap-uploads.yaml
+# Terraform (CFF pattern) infrastructure & teardown guardrails
+test -f 0-infra/terraform/versions.tf
+test -f 0-infra/terraform/main.tf
+test -f 0-infra/terraform/variables.tf
+test -f 0-infra/terraform/outputs.tf
+test -x 0-infra/terraform/scripts/preflight-shared-vpc.sh
+test -x 0-infra/terraform/scripts/teardown.sh
+grep -q 'deletion_policy = "ABANDON"' 0-infra/terraform/modules/network/main.tf
+grep -q 'disable_on_destroy         = false' 0-infra/terraform/main.tf
+for tfvars_ex in 0-infra/terraform/examples/*.tfvars.example; do
+  grep -q '<YOUR-' "$tfvars_ex"
+done
+if command -v terraform >/dev/null 2>&1; then
+  terraform -chdir=0-infra/terraform fmt -check -recursive >/dev/null
+  if [ -d 0-infra/terraform/.terraform ]; then
+    terraform -chdir=0-infra/terraform validate >/dev/null
+    terraform -chdir=0-infra/terraform test >/dev/null
+  fi
+  echo "PASS: Terraform formatting and validation checks verified."
+fi
 echo "PASS: All repository guardrails verified."
