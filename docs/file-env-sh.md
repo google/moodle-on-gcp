@@ -35,6 +35,8 @@ The following table outlines all the variables that need to be filled in.
 | FILESTORE_NAME | Names Filestore instance serving Moodle. |
 | STORAGE_TYPE | Selects the storage modality to provision and mount: `filestore` (default), `regional-pd` (Regional Replicated Persistent Disk across `ZONE` and `REPLICA_ZONE`), or `none` (bring-your-own storage). |
 | CREATE_CLOUD_SQL / CREATE_REDIS / CREATE_FILESTORE / CREATE_REGIONAL_PD / CREATE_JUMPBOX | Selective infrastructure adoption flags (`true` or `false`) allowing individual components to be skipped when reusing existing infrastructure. |
+| ENABLE_SOLUTION_ATTRIBUTION | Defaults to `true`, which labels created resources with `goog-packaged-solution=$SOLUTION_ATTRIBUTION_SLUG` so Google can measure adoption of this solution (no personal or customer data). Set to `false` to opt out. |
+| SOLUTION_ATTRIBUTION_SLUG | Value of the usage attribution label (defaults to `moodle-on-gcp`). Keep the default unless you maintain a fork. |
 | FILESTORE_TIER / FILESTORE_CAPACITY | Configures Cloud Filestore service tier (`BASIC_HDD`, `BASIC_SSD`, `ZONAL`, `REGIONAL`, `ENTERPRISE`) and capacity (e.g., `2.5Ti`, `1Ti`). |
 | REPLICA_ZONE / PD_DISK_NAME / PD_DISK_TYPE / PD_DISK_SIZE / PD_ACCESS_MODE | Configures the secondary replica zone, disk name, disk type (`pd-balanced`, `pd-ssd`, `pd-standard`), capacity (e.g., `200Gi`), and access mode for Regional Replicated Persistent Disks (`regional-pd`). |
 | PV_STORAGE_SIZE / PVC_STORAGE_SIZE / PVC_LIMIT_STORAGE_SIZE | Configures the Kubernetes PersistentVolume and PersistentVolumeClaim storage request and limit sizes rendered by `k8s/create-overlay.sh`. |

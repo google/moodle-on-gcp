@@ -57,6 +57,12 @@ is_configured() {
 
 export CLOUDSDK_CONTAINER_USE_APPLICATION_DEFAULT_CREDENTIALS=false
 
+# non-PII usage attribution label for recreated resources (opt out with ENABLE_SOLUTION_ATTRIBUTION="false")
+LABEL_ARGS=()
+if [ "${ENABLE_SOLUTION_ATTRIBUTION:-true}" = "true" ]; then
+  LABEL_ARGS=(--labels="goog-packaged-solution=${SOLUTION_ATTRIBUTION_SLUG:-moodle-on-gcp}")
+fi
+
 # 1. Start Cloud SQL instance (--activation-policy=ALWAYS)
 if is_configured "$MYSQL_INSTANCE_NAME"; then
   echo "Starting Cloud SQL instance '$MYSQL_INSTANCE_NAME' (--activation-policy=ALWAYS)..."
@@ -76,7 +82,8 @@ if [ "$RECREATE_REDIS" = "true" ] && is_configured "$REDIS_NAME"; then
       --redis-version=redis_7_2 \
       --redis-config maxmemory-policy=allkeys-lru \
       --region="$REGION" \
-      --project="$PROJECT_ID"
+      --project="$PROJECT_ID" \
+      "${LABEL_ARGS[@]}"
   fi
 fi
 

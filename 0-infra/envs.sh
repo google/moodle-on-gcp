@@ -90,6 +90,15 @@ export CREATE_REDIS="${CREATE_REDIS:-true}"
 export CREATE_REDIS_CLUSTER="${CREATE_REDIS_CLUSTER:-false}"
 export CREATE_JUMPBOX="${CREATE_JUMPBOX:-true}"
 
+# ==============================================================================
+# Usage attribution
+# ==============================================================================
+# Resources created by infra-creation.sh (and Redis recreated by infra-resume.sh) are labeled
+# goog-packaged-solution=$SOLUTION_ATTRIBUTION_SLUG so Google can measure adoption of this
+# solution. The label carries no personal or customer data. Set to "false" to opt out.
+export ENABLE_SOLUTION_ATTRIBUTION="${ENABLE_SOLUTION_ATTRIBUTION:-true}"
+export SOLUTION_ATTRIBUTION_SLUG="${SOLUTION_ATTRIBUTION_SLUG:-moodle-on-gcp}"
+
 if [ "$STORAGE_TYPE" = "filestore" ]; then
   export CREATE_FILESTORE="${CREATE_FILESTORE:-true}"
   export CREATE_REGIONAL_PD="${CREATE_REGIONAL_PD:-false}"

@@ -16,6 +16,11 @@ output "network_mode" {
   value       = var.network_mode
 }
 
+output "resource_labels" {
+  description = "Labels applied to every label-capable resource, including goog-packaged-solution unless enable_solution_attribution = false."
+  value       = local.common_labels
+}
+
 output "network_id" {
   description = "Resolved VPC network ID (standalone or Shared VPC host network)."
   value       = module.network.network_id

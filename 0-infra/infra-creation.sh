@@ -42,11 +42,46 @@ if [ "${CREATE_CLOUD_SQL:-true}" = "true" ] && [ -z "${MYSQL_ROOT_PASSWORD:-}" ]
   done
 fi
 
+# non-PII usage attribution label (opt out with ENABLE_SOLUTION_ATTRIBUTION="false" in envs.sh)
+ATTRIBUTION_LABEL=""
+LABEL_ARGS=()
+if [ "${ENABLE_SOLUTION_ATTRIBUTION:-true}" = "true" ]; then
+  SOLUTION_ATTRIBUTION_SLUG="${SOLUTION_ATTRIBUTION_SLUG:-moodle-on-gcp}"
+  if ! [[ "$SOLUTION_ATTRIBUTION_SLUG" =~ ^[a-z0-9][a-z0-9_-]{0,62}$ ]]; then
+    echo "Error: SOLUTION_ATTRIBUTION_SLUG '$SOLUTION_ATTRIBUTION_SLUG' must be 1-63 lowercase letters, digits, underscores, or hyphens." >&2
+    exit 1
+  fi
+  ATTRIBUTION_LABEL="goog-packaged-solution=${SOLUTION_ATTRIBUTION_SLUG}"
+  LABEL_ARGS=(--labels="$ATTRIBUTION_LABEL")
+fi
+
+# Cloud SQL accepts --labels only in gcloud beta, so the label goes through the GA Admin API (best effort).
+apply_sql_attribution_label() {
+  [ -n "$ATTRIBUTION_LABEL" ] || return 0
+  local op_json op_name
+  op_json="$(curl -sSf -X PATCH \
+    -H "Authorization: Bearer $(gcloud auth print-access-token)" \
+    -H "Content-Type: application/json" \
+    "https://sqladmin.googleapis.com/v1/projects/${PROJECT_ID}/instances/${MYSQL_INSTANCE_NAME}" \
+    -d "{\"settings\":{\"userLabels\":{\"goog-packaged-solution\":\"${SOLUTION_ATTRIBUTION_SLUG}\"}}}")" || {
+    echo "WARNING: could not apply the usage attribution label to Cloud SQL instance '$MYSQL_INSTANCE_NAME'." >&2
+    return 0
+  }
+  op_name="$(printf '%s\n' "$op_json" | sed -n 's/.*"name": *"\([^"]*\)".*/\1/p' | head -n 1)"
+  if [ -n "$op_name" ]; then
+    gcloud sql operations wait "$op_name" --project="$PROJECT_ID" --timeout=300 >/dev/null || true
+  fi
+}
+
 # sets up the default project where this infra will be deployed into
 gcloud config set project "$PROJECT_ID"
 
 # creates global ip address for moodle ingress controller (google cloud load balancer)
 gcloud compute addresses create moodle-ingress-ip --global
+if [ -n "$ATTRIBUTION_LABEL" ]; then
+  gcloud compute addresses update moodle-ingress-ip --global --update-labels="$ATTRIBUTION_LABEL" || \
+    echo "WARNING: could not apply the usage attribution label to address 'moodle-ingress-ip'." >&2
+fi
 
 # enables networking services creation (if not enabled already)
 gcloud services enable servicenetworking.googleapis.com \
@@ -91,7 +126,8 @@ if [ "${GKE_MODE:-autopilot}" = "autopilot" ]; then
     --subnetwork="$SUBNET_NAME" \
     --master-ipv4-cidr="$GKE_MASTER_IPV4_RANGE" \
     --cluster-secondary-range-name=pod-range-gke-1 \
-    --services-secondary-range-name=svc-range-gke-1
+    --services-secondary-range-name=svc-range-gke-1 \
+    "${LABEL_ARGS[@]}"
 else
   echo "Provisioning GKE Standard cluster '$GKE_NAME' in '$REGION'..."
   gcloud container clusters create "$GKE_NAME" \
@@ -117,7 +153,8 @@ else
     --master-ipv4-cidr="$GKE_MASTER_IPV4_RANGE" \
     --logging=SYSTEM,WORKLOAD \
     --cluster-secondary-range-name=pod-range-gke-1 \
-    --services-secondary-range-name=svc-range-gke-1
+    --services-secondary-range-name=svc-range-gke-1 \
+    "${LABEL_ARGS[@]}"
 fi
 
 # grant minimal roles to the cluster service account
@@ -248,6 +285,9 @@ if [ "${CREATE_CLOUD_SQL:-true}" = "true" ]; then
 
   # list cloud sql databases created
   gcloud sql databases list --instance "$MYSQL_INSTANCE_NAME"
+
+  # applies the usage attribution label after all database operations have finished
+  apply_sql_attribution_label
 fi
 
 if [ "${CREATE_REDIS:-true}" = "true" ]; then
@@ -260,7 +300,8 @@ if [ "${CREATE_REDIS:-true}" = "true" ]; then
     --maintenance-window-hour=08 \
     --redis-version=redis_6_x \
     --redis-config maxmemory-policy=allkeys-lru \
-    --region="$REGION"
+    --region="$REGION" \
+    "${LABEL_ARGS[@]}"
 
   # list redis instances created
   gcloud redis instances list --region "$REGION"
@@ -276,7 +317,8 @@ if [ "${CREATE_REDIS_CLUSTER:-false}" = "true" ]; then
     --node-type="${REDIS_CLUSTER_NODE_TYPE:-REDIS_STANDARD_SMALL}" \
     --network="projects/$PROJECT_ID/global/networks/$VPC_NAME" \
     --transit-encryption-mode=DISABLED \
-    --authorization-mode=AUTH_MODE_DISABLED
+    --authorization-mode=AUTH_MODE_DISABLED \
+    "${LABEL_ARGS[@]}"
 
   gcloud redis clusters list --region "$REGION"
 fi
@@ -322,7 +364,8 @@ if [ "${CREATE_FILESTORE:-true}" = "true" ]; then
     --tier="$FILESTORE_TIER" \
     --file-share="name=${FILESTORE_SHARE_NAME:-moodleshare},capacity=${FILESTORE_CAPACITY:-2.5TB}" \
     --network="name=$VPC_NAME,reserved-ip-range=moodle-managed-range-filestore,connect-mode=PRIVATE_SERVICE_ACCESS" \
-    "$FILESTORE_LOCATION_FLAG"
+    "$FILESTORE_LOCATION_FLAG" \
+    "${LABEL_ARGS[@]}"
 
   gcloud filestore instances list
 fi
@@ -334,7 +377,8 @@ if [ "${CREATE_REGIONAL_PD:-false}" = "true" ]; then
     --region="$REGION" \
     --replica-zones="projects/$PROJECT_ID/zones/$ZONE,projects/$PROJECT_ID/zones/$REPLICA_ZONE" \
     --type="$PD_DISK_TYPE" \
-    --size="$PD_DISK_SIZE"
+    --size="$PD_DISK_SIZE" \
+    "${LABEL_ARGS[@]}"
 
   gcloud compute disks list --filter="name=$PD_DISK_NAME"
 fi
@@ -345,7 +389,8 @@ gcloud services enable artifactregistry.googleapis.com
 # create artifact registry repo for building Moodle images (you can skip it if you already have a repo for images)
 gcloud artifacts repositories create "${ARTIFACT_REGISTRY_NAME:-moodle-filestore}" \
   --location="$REGION" \
-  --repository-format=docker
+  --repository-format=docker \
+  "${LABEL_ARGS[@]}"
 
 # lists artifact registries available
 gcloud artifacts repositories list
@@ -372,5 +417,6 @@ if [ "${CREATE_JUMPBOX:-true}" = "true" ]; then
     --no-shielded-secure-boot \
     --shielded-vtpm \
     --shielded-integrity-monitoring \
-    --reservation-affinity=any
+    --reservation-affinity=any \
+    "${LABEL_ARGS[@]}"
 fi

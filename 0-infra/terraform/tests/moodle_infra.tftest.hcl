@@ -424,6 +424,77 @@ run "network_module_shared_vpc_fails_when_secondary_range_missing" {
 }
 
 # ==============================================================================
+# Usage Attribution Label Tests
+# ==============================================================================
+
+run "usage_attribution_label_enabled_by_default" {
+  command = plan
+
+  override_data {
+    target = data.google_project.current
+    values = {
+      number = "123456789012"
+    }
+  }
+
+  variables {
+    project_id = "moodle-test-project"
+    region     = "us-central1"
+  }
+
+  assert {
+    condition     = output.resource_labels["goog-packaged-solution"] == "moodle-on-gcp"
+    error_message = "Expected goog-packaged-solution = moodle-on-gcp on all resources by default."
+  }
+
+  assert {
+    condition     = output.resource_labels["workload"] == "moodle" && output.resource_labels["managed-by"] == "terraform"
+    error_message = "Expected the default workload and managed-by labels to be preserved alongside the attribution label."
+  }
+}
+
+run "usage_attribution_opt_out_removes_label" {
+  command = plan
+
+  override_data {
+    target = data.google_project.current
+    values = {
+      number = "123456789012"
+    }
+  }
+
+  variables {
+    project_id                  = "moodle-test-project"
+    region                      = "us-central1"
+    enable_solution_attribution = false
+  }
+
+  assert {
+    condition     = !contains(keys(output.resource_labels), "goog-packaged-solution")
+    error_message = "enable_solution_attribution = false must remove the goog-packaged-solution label."
+  }
+
+  assert {
+    condition     = output.resource_labels["workload"] == "moodle"
+    error_message = "Opting out of attribution must keep the remaining labels."
+  }
+}
+
+run "rejects_invalid_solution_attribution_slug" {
+  command = plan
+
+  variables {
+    project_id                = "moodle-test-project"
+    region                    = "us-central1"
+    solution_attribution_slug = "Moodle On GCP"
+  }
+
+  expect_failures = [
+    var.solution_attribution_slug,
+  ]
+}
+
+# ==============================================================================
 # Variable Validation Negative Tests
 # ==============================================================================
 

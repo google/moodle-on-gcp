@@ -42,3 +42,9 @@ Below you can find the documentation that outlines all the different aspects rel
 * [Update environment variables values and upgrade the pods](docs/post-installation-values-update.md)
 * [Migration recommendations](docs/migration-recommendations.md)
 * [Security recommendations](docs/security-recommendations.md)
+
+## Usage attribution
+
+Resources created by the Terraform stack in [`0-infra/terraform/`](0-infra/terraform/README.md) and by the `gcloud` scripts in [`0-infra/`](0-infra/) carry the label `goog-packaged-solution=moodle-on-gcp`, which lets Google measure adoption of this solution. The label carries no personal or customer data.
+
+To opt out, set `enable_solution_attribution = false` in your Terraform variables, or `ENABLE_SOLUTION_ATTRIBUTION="false"` in [`0-infra/envs.sh`](0-infra/envs.sh). The Terraform Google provider also adds `goog-terraform-provisioned=true` on its own; set `add_terraform_attribution_label = false` in the provider block to remove it as well.

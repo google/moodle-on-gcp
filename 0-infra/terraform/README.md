@@ -89,6 +89,10 @@ Use `scripts/teardown.sh` to safely remove Terraform-managed Moodle resources:
 >
 > **Production Deletion Protection:** If `deletion_protection = true` is set in your `.tfvars` (as in `standalone-production-ha.tfvars.example`), flip it to `false` and run `terraform -chdir=0-infra/terraform apply` before running `teardown.sh`.
 
+## Usage Attribution
+
+Every label-capable resource receives `goog-packaged-solution = "moodle-on-gcp"`, both through the module `labels` and the provider `default_labels`, so Google can measure adoption of this solution. The label carries no personal or customer data. Set `enable_solution_attribution = false` to opt out; the effective labels are exposed in the `resource_labels` output.
+
 ## Offline Validation & Testing
 
 ```bash

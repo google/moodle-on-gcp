@@ -79,6 +79,25 @@ variable "enable_apis" {
   nullable    = false
 }
 
+variable "enable_solution_attribution" {
+  description = "Add the label goog-packaged-solution = solution_attribution_slug to every label-capable resource so Google can measure adoption of this solution. The label carries no personal or customer data. Set to false to opt out."
+  type        = bool
+  default     = true
+  nullable    = false
+}
+
+variable "solution_attribution_slug" {
+  description = "Value of the goog-packaged-solution usage attribution label. Keep the default unless you maintain a fork of this solution."
+  type        = string
+  default     = "moodle-on-gcp"
+  nullable    = false
+
+  validation {
+    condition     = can(regex("^[a-z0-9][a-z0-9_-]{0,62}$", var.solution_attribution_slug))
+    error_message = "solution_attribution_slug must be 1-63 characters of lowercase letters, digits, underscores, or hyphens (GCP label value rules)."
+  }
+}
+
 # ==============================================================================
 # Networking Mode: Standalone VPC vs. Pre-Provisioned Shared VPC
 # ==============================================================================
