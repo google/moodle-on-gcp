@@ -56,9 +56,10 @@ echo "=================================================================="
 echo "Selective Moodle Infrastructure Deprovisioning"
 echo "  Project ID : $PROJECT_ID"
 echo "  Region     : $REGION (Zone: $ZONE)"
+echo "  Net Mode   : ${NETWORK_MODE:-standalone}"
 echo "  GKE Cluster: $GKE_NAME"
 echo "  Cloud SQL  : $MYSQL_INSTANCE_NAME"
-echo "  Redis      : $REDIS_NAME / $REDIS_CLUSTER_NAME"
+echo "  Memorystore: Redis ($REDIS_NAME) / Redis Cluster ($REDIS_CLUSTER_NAME) / Valkey Cluster (${VALKEY_CLUSTER_NAME:-none})"
 echo "  Storage    : Filestore ($FILESTORE_NAME) / Regional PD ($PD_DISK_NAME)"
 echo "  Destroy Net: $DESTROY_NETWORK"
 echo "=================================================================="
@@ -113,7 +114,14 @@ if is_configured "$PD_DISK_NAME"; then
   fi
 fi
 
-# 4. Delete Memorystore for Redis Cluster or Standard Redis
+# 4. Delete Memorystore for Valkey Cluster, Redis Cluster, or Standard Redis
+if is_configured "${VALKEY_CLUSTER_NAME:-}"; then
+  if gcloud memorystore instances describe "$VALKEY_CLUSTER_NAME" --location="$REGION" --project="$PROJECT_ID" >/dev/null 2>&1; then
+    echo "Deleting Memorystore for Valkey Cluster '$VALKEY_CLUSTER_NAME'..."
+    gcloud memorystore instances delete "$VALKEY_CLUSTER_NAME" --location="$REGION" --project="$PROJECT_ID" --quiet
+  fi
+fi
+
 if is_configured "$REDIS_CLUSTER_NAME"; then
   if gcloud redis clusters describe "$REDIS_CLUSTER_NAME" --region="$REGION" --project="$PROJECT_ID" >/dev/null 2>&1; then
     echo "Deleting Memorystore for Redis Cluster '$REDIS_CLUSTER_NAME'..."
@@ -156,21 +164,59 @@ if [ "$DELETE_JUMPBOX" = "true" ] && is_configured "${JUMPBOX_VM_NAME:-}"; then
   fi
 fi
 
-# 8. Optionally delete VPC, Subnet, Router, NAT, and Static IP if --destroy-network is set
+# 8. Optionally delete Service Project Static IP and (in standalone mode only) VPC, Subnets, Router, NAT, PSA, and PSC policies
+GLOBAL_STATIC_IP_EFFECTIVE="${GLOBAL_STATIC_IP_NAME:-moodle-ingress-ip}"
 if [ "$DESTROY_NETWORK" = "true" ]; then
-  if gcloud compute addresses describe moodle-ingress-ip --global --project="$PROJECT_ID" >/dev/null 2>&1; then
-    echo "Deleting global static IP 'moodle-ingress-ip'..."
-    gcloud compute addresses delete moodle-ingress-ip --global --project="$PROJECT_ID" --quiet
+  if gcloud compute addresses describe "$GLOBAL_STATIC_IP_EFFECTIVE" --global --project="$PROJECT_ID" >/dev/null 2>&1; then
+    echo "Deleting global static IP '$GLOBAL_STATIC_IP_EFFECTIVE'..."
+    gcloud compute addresses delete "$GLOBAL_STATIC_IP_EFFECTIVE" --global --project="$PROJECT_ID" --quiet
   fi
-  if is_configured "$NAT_CONFIG" && is_configured "$NAT_ROUTER"; then
-    gcloud compute routers nats delete "$NAT_CONFIG" --router="$NAT_ROUTER" --region="$REGION" --project="$PROJECT_ID" --quiet || true
-    gcloud compute routers delete "$NAT_ROUTER" --region="$REGION" --project="$PROJECT_ID" --quiet || true
-  fi
-  if is_configured "$SUBNET_NAME"; then
-    gcloud compute networks subnets delete "$SUBNET_NAME" --region="$REGION" --project="$PROJECT_ID" --quiet || true
-  fi
-  if is_configured "$VPC_NAME"; then
-    gcloud compute networks delete "$VPC_NAME" --project="$PROJECT_ID" --quiet || true
+
+  if [ "${NETWORK_MODE:-standalone}" = "shared_vpc" ]; then
+    echo "Shared VPC safety guard: preserving Host Project VPC, subnetworks, Cloud NAT, PSA peerings, and Service Connection Policies."
+  else
+    if is_configured "$VPC_NAME"; then
+      for scp_name in "${VALKEY_CLUSTER_SCP_NAME:-${VPC_NAME}-valkey-cluster-scp}" "${REDIS_CLUSTER_SCP_NAME:-${VPC_NAME}-redis-cluster-scp}"; do
+        if gcloud network-connectivity service-connection-policies describe "$scp_name" --region="$REGION" --project="$PROJECT_ID" >/dev/null 2>&1; then
+          echo "Deleting Service Connection Policy '$scp_name'..."
+          gcloud network-connectivity service-connection-policies delete "$scp_name" --region="$REGION" --project="$PROJECT_ID" --quiet || true
+        fi
+      done
+
+      PSC_SUBNET_EFFECTIVE="${PSC_SUBNET_NAME:-${VPC_NAME}-psc-${REGION}}"
+      if gcloud compute networks subnets describe "$PSC_SUBNET_EFFECTIVE" --region="$REGION" --project="$PROJECT_ID" >/dev/null 2>&1; then
+        echo "Deleting PSC subnetwork '$PSC_SUBNET_EFFECTIVE'..."
+        gcloud compute networks subnets delete "$PSC_SUBNET_EFFECTIVE" --region="$REGION" --project="$PROJECT_ID" --quiet || true
+      fi
+
+      gcloud services vpc-peerings delete \
+        --service=servicenetworking.googleapis.com \
+        --network="$VPC_NAME" \
+        --project="$PROJECT_ID" \
+        --quiet 2>/dev/null || true
+      gcloud compute networks peerings delete servicenetworking-googleapis-com \
+        --network="$VPC_NAME" \
+        --project="$PROJECT_ID" \
+        --quiet 2>/dev/null || true
+    fi
+
+    for peering_range in "${MYSQL_PEERING_RANGE_NAME:-moodle-managed-range-mysql}" "${FILESTORE_PEERING_RANGE_NAME:-moodle-managed-range-filestore}"; do
+      if gcloud compute addresses describe "$peering_range" --global --project="$PROJECT_ID" >/dev/null 2>&1; then
+        echo "Deleting VPC peering range '$peering_range'..."
+        gcloud compute addresses delete "$peering_range" --global --project="$PROJECT_ID" --quiet || true
+      fi
+    done
+
+    if is_configured "$NAT_CONFIG" && is_configured "$NAT_ROUTER"; then
+      gcloud compute routers nats delete "$NAT_CONFIG" --router="$NAT_ROUTER" --region="$REGION" --project="$PROJECT_ID" --quiet || true
+      gcloud compute routers delete "$NAT_ROUTER" --region="$REGION" --project="$PROJECT_ID" --quiet || true
+    fi
+    if is_configured "$SUBNET_NAME"; then
+      gcloud compute networks subnets delete "$SUBNET_NAME" --region="$REGION" --project="$PROJECT_ID" --quiet || true
+    fi
+    if is_configured "$VPC_NAME"; then
+      gcloud compute networks delete "$VPC_NAME" --project="$PROJECT_ID" --quiet || true
+    fi
   fi
 fi
 

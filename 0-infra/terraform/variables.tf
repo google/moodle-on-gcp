@@ -256,7 +256,7 @@ variable "database_config" {
 # ==============================================================================
 
 variable "redis_config" {
-  description = "Memorystore caching and session/lock store configuration."
+  description = "Memorystore caching and session/lock store configuration (Redis instance, Redis Cluster, Valkey Cluster, or none)."
   type = object({
     mode                            = optional(string, "instance")
     instance_name                   = optional(string)
@@ -272,14 +272,18 @@ variable "redis_config" {
     cluster_node_type               = optional(string, "REDIS_STANDARD_SMALL")
     cluster_transit_encryption_mode = optional(string, "TRANSIT_ENCRYPTION_MODE_DISABLED")
     cluster_authorization_mode      = optional(string, "AUTH_MODE_DISABLED")
+    valkey_engine_version           = optional(string, "VALKEY_8_0")
+    valkey_node_type                = optional(string, "STANDARD_SMALL")
+    valkey_authorization_mode       = optional(string, "AUTH_DISABLED")
+    valkey_transit_encryption_mode  = optional(string, "TRANSIT_ENCRYPTION_DISABLED")
     deletion_protection             = optional(bool, false)
   })
   default  = {}
   nullable = false
 
   validation {
-    condition     = contains(["instance", "cluster", "none"], var.redis_config.mode)
-    error_message = "redis_config.mode must be 'instance', 'cluster', or 'none'."
+    condition     = contains(["instance", "cluster", "valkey_cluster", "none"], var.redis_config.mode)
+    error_message = "redis_config.mode must be 'instance', 'cluster', 'valkey_cluster', or 'none'."
   }
 
   validation {

@@ -34,7 +34,9 @@ The following table outlines all the variables that need to be filled in.
 | REDIS_NAME | Names Redis instance serving Moodle. |
 | FILESTORE_NAME | Names Filestore instance serving Moodle. |
 | STORAGE_TYPE | Selects the storage modality to provision and mount: `filestore` (default), `regional-pd` (Regional Replicated Persistent Disk across `ZONE` and `REPLICA_ZONE`), or `none` (bring-your-own storage). |
-| CREATE_CLOUD_SQL / CREATE_REDIS / CREATE_FILESTORE / CREATE_REGIONAL_PD / CREATE_JUMPBOX | Selective infrastructure adoption flags (`true` or `false`) allowing individual components to be skipped when reusing existing infrastructure. |
+| NETWORK_MODE / SHARED_VPC_HOST_PROJECT | Controls whether `infra-creation.sh` provisions a dedicated VPC (`standalone`, default) or attaches to a pre-provisioned Shared VPC (`shared_vpc` with `SHARED_VPC_HOST_PROJECT` set; `infra-destroy.sh` never mutates Host Project network resources). |
+| CREATE_CLOUD_SQL / CREATE_REDIS / CREATE_VALKEY_CLUSTER / CREATE_REDIS_CLUSTER / CREATE_FILESTORE / CREATE_REGIONAL_PD / CREATE_JUMPBOX | Selective infrastructure adoption flags (`true` or `false`) allowing individual components to be enabled or skipped. Use `CREATE_VALKEY_CLUSTER=true` (with `CREATE_REDIS=false`) for Memorystore for Valkey Cluster (`VALKEY_8_0`). |
+| VALKEY_CLUSTER_NAME / VALKEY_ENGINE_VERSION / VALKEY_SHARD_COUNT / VALKEY_REPLICA_COUNT / VALKEY_NODE_TYPE | Configures Memorystore for Valkey Cluster (defaults: `VALKEY_8_0`, `3` shards, `1` replica per shard, `standard-small`). |
 | ENABLE_SOLUTION_ATTRIBUTION | Defaults to `true`, which labels created resources with `goog-packaged-solution=$SOLUTION_ATTRIBUTION_SLUG` so Google can measure adoption of this solution (no personal or customer data). Set to `false` to opt out. |
 | SOLUTION_ATTRIBUTION_SLUG | Value of the usage attribution label (defaults to `moodle-on-gcp`). Keep the default unless you maintain a fork. |
 | FILESTORE_TIER / FILESTORE_CAPACITY | Configures Cloud Filestore service tier (`BASIC_HDD`, `BASIC_SSD`, `ZONAL`, `REGIONAL`, `ENTERPRISE`) and capacity (e.g., `2.5Ti`, `1Ti`). |

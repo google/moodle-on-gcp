@@ -72,17 +72,17 @@ output "database_password_secret_id" {
 }
 
 output "redis_mode" {
-  description = "Active Memorystore mode ('instance', 'cluster', or 'none')."
+  description = "Active Memorystore mode ('instance', 'cluster', 'valkey_cluster', or 'none')."
   value       = var.redis_config.mode
 }
 
 output "redis_host" {
-  description = "Memorystore Redis instance IP or Redis Cluster discovery endpoint address."
+  description = "Memorystore Redis instance IP, Redis Cluster discovery endpoint, or Valkey Cluster discovery endpoint."
   value       = module.redis.endpoint_host
 }
 
 output "redis_port" {
-  description = "Memorystore Redis port."
+  description = "Memorystore Redis or Valkey port."
   value       = module.redis.endpoint_port
 }
 

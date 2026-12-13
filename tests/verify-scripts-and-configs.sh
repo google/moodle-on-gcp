@@ -463,6 +463,8 @@ if [[ "$*" == *"redis instances describe"*"--format=value(host)"* ]]; then
   echo "10.99.0.42"
 elif [[ -n "${MOCK_REDIS_MISSING:-}" && "$*" == *"redis instances describe"* ]]; then
   exit 1
+elif [[ -n "${MOCK_PSC_MISSING:-}" && ( "$*" == *"networks subnets describe"*"-psc-"* || "$*" == *"service-connection-policies describe"* ) ]]; then
+  exit 1
 fi
 GCEOF
 cat > "$MOCK_ROOT/bin/kubectl" <<'KBEOF'
@@ -551,10 +553,12 @@ export MYSQL_MOODLE_DB_CHARSET="utf8mb4"
 export MYSQL_MOODLE_DB_COLLATION="utf8mb4_unicode_ci"
 export REDIS_NAME="moodle-redis-test"
 export REDIS_CLUSTER_NAME="moodle-redis-cluster-test"
+export VALKEY_CLUSTER_NAME="moodle-valkey-cluster-test"
 export STORAGE_TYPE="filestore"
 export CREATE_CLOUD_SQL="true"
 export CREATE_REDIS="true"
 export CREATE_REDIS_CLUSTER="true"
+export CREATE_VALKEY_CLUSTER="true"
 export CREATE_FILESTORE="true"
 export CREATE_REGIONAL_PD="true"
 export CREATE_JUMPBOX="true"
@@ -580,10 +584,11 @@ chmod +x "$MOCK_ROOT/bin/curl"
 
 : > "$GCLOUD_LOG"
 : > "$CURL_LOG"
-PATH="$MOCK_ROOT/bin:$PATH" ENVS_FILE="$MOCK_ROOT/0-infra/envs-create.sh" MYSQL_ROOT_PASSWORD="mock-root-password" \
+MOCK_PSC_MISSING=1 PATH="$MOCK_ROOT/bin:$PATH" ENVS_FILE="$MOCK_ROOT/0-infra/envs-create.sh" MYSQL_ROOT_PASSWORD="mock-root-password" \
   bash "$MOCK_ROOT/0-infra/infra-creation.sh" >/dev/null
 ATTR_ARG="--labels=goog-packaged-solution=moodle-on-gcp"
 for create_cmd in "container clusters create-auto moodle-gke-test" "redis instances create moodle-redis-test" \
+  "memorystore instances create moodle-valkey-cluster-test" \
   "redis clusters create moodle-redis-cluster-test" "filestore instances create moodle-filestore-test" \
   "compute disks create moodle-pd-test" "artifacts repositories create moodle-ar-test" \
   "compute instances create vm-jumpbox-test"; do
@@ -592,6 +597,16 @@ for create_cmd in "container clusters create-auto moodle-gke-test" "redis instan
     exit 1
   fi
 done
+# Verify Valkey Cluster & fixed Redis Cluster flags + standalone PSC Service Connection Policies + private Cloud SQL
+grep -q -- "gcloud network-connectivity service-connection-policies create moodle-vpc-test-valkey-cluster-scp .*--service-class=gcp-memorystore" "$GCLOUD_LOG"
+grep -q -- "gcloud network-connectivity service-connection-policies create moodle-vpc-test-redis-cluster-scp .*--service-class=gcp-memorystore-redis" "$GCLOUD_LOG"
+grep -E "^gcloud memorystore instances create moodle-valkey-cluster-test " "$GCLOUD_LOG" | grep -q -- "--mode=cluster --engine-version=VALKEY_8_0"
+grep -E "^gcloud redis clusters create moodle-redis-cluster-test " "$GCLOUD_LOG" | grep -q -- "--node-type=redis-standard-small .*--transit-encryption-mode=disabled --auth-mode=disabled"
+if grep -E "^gcloud redis clusters create " "$GCLOUD_LOG" | grep -q -- "--authorization-mode"; then
+  echo "FAIL: gcloud redis clusters create must use --auth-mode, not --authorization-mode." >&2
+  exit 1
+fi
+grep -E "^gcloud sql instances create moodle-db-test " "$GCLOUD_LOG" | grep -q -- "--no-assign-ip"
 grep -q -- "gcloud compute addresses update moodle-ingress-ip --global --update-labels=goog-packaged-solution=moodle-on-gcp" "$GCLOUD_LOG"
 grep -q -- "-X PATCH" "$CURL_LOG"
 grep -q "https://sqladmin.googleapis.com/v1/projects/test-moodle-proj/instances/moodle-db-test" "$CURL_LOG"
@@ -601,6 +616,40 @@ grep -q "gcloud sql operations wait mock-sql-op-123 --project=test-moodle-proj" 
 SQL_DB_LINE="$(grep -n 'gcloud sql databases create moodle' "$GCLOUD_LOG" | head -n 1 | cut -d: -f1)"
 SQL_WAIT_LINE="$(grep -n 'gcloud sql operations wait' "$GCLOUD_LOG" | head -n 1 | cut -d: -f1)"
 [ -n "$SQL_DB_LINE" ] && [ -n "$SQL_WAIT_LINE" ] && [ "$SQL_WAIT_LINE" -gt "$SQL_DB_LINE" ]
+
+# 3c. Test infra-creation.sh & infra-destroy.sh in Shared VPC mode (zero Host Project mutations)
+: > "$GCLOUD_LOG"
+: > "$CURL_LOG"
+PATH="$MOCK_ROOT/bin:$PATH" ENVS_FILE="$MOCK_ROOT/0-infra/envs-create.sh" MYSQL_ROOT_PASSWORD="mock-root-password" \
+  NETWORK_MODE="shared_vpc" SHARED_VPC_HOST_PROJECT="host-net-proj" CREATE_REDIS="false" CREATE_REDIS_CLUSTER="false" CREATE_FILESTORE="false" CREATE_JUMPBOX="false" \
+  bash "$MOCK_ROOT/0-infra/infra-creation.sh" >/dev/null
+if grep -qE "^gcloud (compute networks create|compute networks subnets create|compute routers create|services vpc-peerings connect|network-connectivity service-connection-policies create) " "$GCLOUD_LOG"; then
+  echo "FAIL: NETWORK_MODE=shared_vpc must not mutate Host Project network resources." >&2
+  exit 1
+fi
+grep -E "^gcloud container clusters create-auto moodle-gke-test " "$GCLOUD_LOG" | grep -q -- "--network=projects/host-net-proj/global/networks/moodle-vpc-test --subnetwork=projects/host-net-proj/regions/us-central1/subnetworks/moodle-subnet-test"
+grep -E "^gcloud memorystore instances create moodle-valkey-cluster-test " "$GCLOUD_LOG" | grep -q -- 'projects/host-net-proj/global/networks/moodle-vpc-test'
+
+: > "$GCLOUD_LOG"
+PATH="$MOCK_ROOT/bin:$PATH" ENVS_FILE="$MOCK_ROOT/0-infra/envs-create.sh" \
+  NETWORK_MODE="shared_vpc" SHARED_VPC_HOST_PROJECT="host-net-proj" \
+  bash "$MOCK_ROOT/0-infra/infra-destroy.sh" --yes --destroy-network >/dev/null
+grep -q "gcloud memorystore instances delete moodle-valkey-cluster-test --location=us-central1 --project=test-moodle-proj --quiet" "$GCLOUD_LOG"
+grep -q "gcloud compute addresses delete moodle-ingress-ip --global --project=test-moodle-proj --quiet" "$GCLOUD_LOG"
+if grep -qE "^gcloud (compute networks delete|compute networks subnets delete|compute routers delete|network-connectivity service-connection-policies delete) " "$GCLOUD_LOG"; then
+  echo "FAIL: infra-destroy.sh in shared_vpc mode must never delete Host Project VPC/subnets/NAT/SCP." >&2
+  exit 1
+fi
+
+# 3d. Test infra-destroy.sh --destroy-network in standalone mode cleans up Valkey Cluster, SCPs, PSC subnet, and peering
+: > "$GCLOUD_LOG"
+PATH="$MOCK_ROOT/bin:$PATH" ENVS_FILE="$MOCK_ROOT/0-infra/envs-create.sh" \
+  NETWORK_MODE="standalone" \
+  bash "$MOCK_ROOT/0-infra/infra-destroy.sh" --yes --destroy-network >/dev/null
+grep -q "gcloud memorystore instances delete moodle-valkey-cluster-test --location=us-central1 --project=test-moodle-proj --quiet" "$GCLOUD_LOG"
+grep -q "gcloud network-connectivity service-connection-policies delete moodle-vpc-test-valkey-cluster-scp" "$GCLOUD_LOG"
+grep -q "gcloud compute networks subnets delete moodle-vpc-test-psc-us-central1" "$GCLOUD_LOG"
+grep -q "gcloud compute networks delete moodle-vpc-test --project=test-moodle-proj --quiet" "$GCLOUD_LOG"
 
 : > "$GCLOUD_LOG"
 : > "$CURL_LOG"

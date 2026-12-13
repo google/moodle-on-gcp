@@ -67,6 +67,10 @@ variable "redis_config" {
     cluster_node_type               = optional(string, "REDIS_STANDARD_SMALL")
     cluster_transit_encryption_mode = optional(string, "TRANSIT_ENCRYPTION_MODE_DISABLED")
     cluster_authorization_mode      = optional(string, "AUTH_MODE_DISABLED")
+    valkey_engine_version           = optional(string, "VALKEY_8_0")
+    valkey_node_type                = optional(string, "STANDARD_SMALL")
+    valkey_authorization_mode       = optional(string, "AUTH_DISABLED")
+    valkey_transit_encryption_mode  = optional(string, "TRANSIT_ENCRYPTION_DISABLED")
     deletion_protection             = optional(bool, false)
   })
   nullable = false
