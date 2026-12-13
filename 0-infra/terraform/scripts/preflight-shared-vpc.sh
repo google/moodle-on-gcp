@@ -191,11 +191,24 @@ if [ -n "$PROJECT_NUMBER" ]; then
 fi
 
 # 5. Advisory check for Google Cloud Load Balancer health-check firewall rule on Host VPC
+# Avoid server-side `network:<name>` filters because the Compute API rejects
+# hyphenated VPC names in that expression; filter client-side by network basename.
 GCLB_FW="$(gcloud compute firewall-rules list \
   --project="$HOST_PROJECT" \
-  --filter="network:${NETWORK_NAME} AND direction=INGRESS AND disabled=false" \
-  --format='value(name,sourceRanges,allowed)' 2>/dev/null || true)"
-if printf '%s\n' "$GCLB_FW" | grep -q '130.211.0.0/22' && printf '%s\n' "$GCLB_FW" | grep -q '35.191.0.0/16' && printf '%s\n' "$GCLB_FW" | grep -q '8080'; then
+  --filter='direction=INGRESS AND disabled=false' \
+  --format='value[separator=|](network.basename(),sourceRanges,allowed)' 2>/dev/null || true)"
+if printf '%s\n' "$GCLB_FW" | awk -F'|' -v net="$NETWORK_NAME" '
+  $1 == net {
+    src = $2
+    allowed = $3
+    allows_8080 = (allowed ~ /(^|[^0-9])8080([^0-9]|$)/ || allowed ~ /'\''IPProtocol'\'': '\''all'\''/ || (allowed ~ /'\''IPProtocol'\'': '\''tcp'\''/ && allowed !~ /'\''ports'\'':/))
+    if (allows_8080) {
+      if (index(src, "130.211.0.0/22") > 0 || index(src, "0.0.0.0/0") > 0) has_130 = 1
+      if (index(src, "35.191.0.0/16") > 0 || index(src, "0.0.0.0/0") > 0) has_35 = 1
+    }
+  }
+  END { exit (has_130 && has_35 ? 0 : 1) }
+'; then
   echo "PASS: Host VPC '$NETWORK_NAME' has an ingress firewall rule allowing GCLB health checks (130.211.0.0/22, 35.191.0.0/16) to port 8080."
 else
   echo "WARN: Could not confirm a GCLB health-check ingress firewall rule on '$HOST_PROJECT/$NETWORK_NAME' for port 8080."
