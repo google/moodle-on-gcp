@@ -166,6 +166,12 @@ spec:
             configMapKeyRef:
               name: moodle-configmap
               key: DB_TYPE
+        - name: DB_SSL_MODE
+          valueFrom:
+            configMapKeyRef:
+              name: moodle-configmap
+              key: DB_SSL_MODE
+              optional: true
         - name: DB_HOST
           valueFrom:
             configMapKeyRef:

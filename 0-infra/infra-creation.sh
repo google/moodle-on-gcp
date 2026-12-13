@@ -253,6 +253,30 @@ if [ "$NETWORK_MODE" = "standalone" ]; then
       --region="$REGION"
 fi
 
+# Helper to attach PSA peering ranges with retry/backoff on brand-new projects where
+# servicenetworking.googleapis.com service agent propagation may take 30-60s.
+connect_psa_peering() {
+  local ranges="$1"
+  local max_attempts="${PSA_PEERING_MAX_ATTEMPTS:-5}"
+  local sleep_secs="${PSA_PEERING_RETRY_SECONDS:-20}"
+  local attempt=1
+  while [ "$attempt" -le "$max_attempts" ]; do
+    if gcloud services vpc-peerings connect \
+      --service=servicenetworking.googleapis.com \
+      --ranges="$ranges" \
+      --network="$VPC_NAME"; then
+      return 0
+    fi
+    if [ "$attempt" -eq "$max_attempts" ]; then
+      echo "ERROR: gcloud services vpc-peerings connect failed after ${max_attempts} attempts." >&2
+      return 1
+    fi
+    echo "PSA peering attempt ${attempt}/${max_attempts} failed (likely Service Networking agent propagation); retrying in ${sleep_secs}s..." >&2
+    sleep "$sleep_secs"
+    attempt=$((attempt + 1))
+  done
+}
+
 if [ "${CREATE_CLOUD_SQL:-true}" = "true" ]; then
   gcloud services enable sqladmin.googleapis.com --project="$PROJECT_ID"
 
@@ -270,10 +294,7 @@ if [ "${CREATE_CLOUD_SQL:-true}" = "true" ]; then
     gcloud compute addresses list --global --filter="purpose=VPC_PEERING"
 
     # attach the range to the service networking API
-    gcloud services vpc-peerings connect \
-      --service=servicenetworking.googleapis.com \
-      --ranges="$MYSQL_PEERING_RANGE_NAME" \
-      --network="$VPC_NAME"
+    connect_psa_peering "$MYSQL_PEERING_RANGE_NAME"
 
     # list vpc peering connections
     gcloud services vpc-peerings list --network="$VPC_NAME"
@@ -284,6 +305,7 @@ if [ "${CREATE_CLOUD_SQL:-true}" = "true" ]; then
   if [ "${DB_TYPE:-mysqli}" = "pgsql" ]; then
     gcloud sql instances create "$MYSQL_INSTANCE_NAME" \
       --database-version="${POSTGRES_DATABASE_VERSION:-POSTGRES_16}" \
+      --edition="${CLOUD_SQL_EDITION:-ENTERPRISE}" \
       --cpu 1 \
       --memory 3840MB \
       --zone "$ZONE" \
@@ -307,6 +329,7 @@ if [ "${CREATE_CLOUD_SQL:-true}" = "true" ]; then
   else
     gcloud sql instances create "$MYSQL_INSTANCE_NAME" \
       --database-version="${MYSQL_DATABASE_VERSION:-MYSQL_8_4}" \
+      --edition="${CLOUD_SQL_EDITION:-ENTERPRISE}" \
       --cpu 1 \
       --memory 3840MB \
       --zone "$ZONE" \
@@ -452,10 +475,7 @@ if [ "${CREATE_FILESTORE:-true}" = "true" ]; then
         --ranges="$PEERING_RANGES" \
         --network="$VPC_NAME"
     else
-      gcloud services vpc-peerings connect \
-        --service=servicenetworking.googleapis.com \
-        --ranges="$FILESTORE_PEERING_RANGE_NAME" \
-        --network="$VPC_NAME"
+      connect_psa_peering "$FILESTORE_PEERING_RANGE_NAME"
     fi
   fi
 

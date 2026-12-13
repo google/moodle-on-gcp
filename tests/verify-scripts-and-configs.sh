@@ -607,6 +607,7 @@ if grep -E "^gcloud redis clusters create " "$GCLOUD_LOG" | grep -q -- "--author
   exit 1
 fi
 grep -E "^gcloud sql instances create moodle-db-test " "$GCLOUD_LOG" | grep -q -- "--no-assign-ip"
+grep -E "^gcloud sql instances create moodle-db-test " "$GCLOUD_LOG" | grep -q -- "--edition=ENTERPRISE"
 grep -q -- "gcloud compute addresses update moodle-ingress-ip --global --update-labels=goog-packaged-solution=moodle-on-gcp" "$GCLOUD_LOG"
 grep -q -- "-X PATCH" "$CURL_LOG"
 grep -q "https://sqladmin.googleapis.com/v1/projects/test-moodle-proj/instances/moodle-db-test" "$CURL_LOG"
@@ -812,6 +813,11 @@ grep -q 'POSTGRES_DATABASE_VERSION' 0-infra/envs.sh
 grep -q 'session_redis_serializer_use_igbinary = true' 4-moodle-image-builder/config.php.template
 grep -q "session_redis_compressor = 'zstd'" 4-moodle-image-builder/config.php.template
 grep -q 'routerconfigured = true' 4-moodle-image-builder/config.php.template
+grep -q "DB_SSL_MODE: 'require'" k8s/base/moodle-configmap.yaml
+grep -q 'key: DB_SSL_MODE' k8s/base/moodle-deployment.yaml
+grep -q 'key: DB_SSL_MODE' k8s/components/uploads/moodle-deployment-uploads.yaml
+grep -q 'moodle_generate_tls_config_php' 4-moodle-image-builder/base/opt/lib/02_moodle_install.sh
+grep -q 'connect_psa_peering' 0-infra/infra-creation.sh
 grep -q 'try_files \$uri \$uri/ /r.php;' 4-moodle-image-builder/base/etc/nginx/nginx.conf-template
 grep -q 'try_files \$fastcgi_script_name /r.php;' 4-moodle-image-builder/base/etc/nginx/nginx.conf-template
 test -f k8s/components/proxysql/moodle-proxysql.yaml
