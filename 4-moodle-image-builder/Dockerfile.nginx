@@ -84,6 +84,7 @@ ENV HOME='/tmp/home' \
     MOODLE_DATAROOT_PATH=$MOODLE_DATAROOT_PATH \
     MOODLE_PATH=$MOODLE_PATH \
     DB_TYPE='' \
+    DB_SSL_MODE='' \
     DB_HOST='' \
     DB_HOST_PORT='' \
     DB_NAME='' \

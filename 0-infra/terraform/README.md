@@ -44,7 +44,7 @@ terraform -chdir=0-infra/terraform apply
 cp 0-infra/terraform/examples/shared-vpc-enterprise.tfvars.example 0-infra/terraform/terraform.tfvars
 # Edit 0-infra/terraform/terraform.tfvars with your Service Project and Host Project coordinates
 
-# 1. Verify Shared VPC attachment, secondary ranges, and GKE service agent IAM
+# 1. Verify Shared VPC attachment, secondary ranges, GKE service agent IAM, and GCLB firewall rule
 ./0-infra/terraform/scripts/preflight-shared-vpc.sh --var-file 0-infra/terraform/terraform.tfvars
 
 # 2. Provision Moodle resources strictly inside the Service Project
@@ -52,6 +52,10 @@ terraform -chdir=0-infra/terraform init
 terraform -chdir=0-infra/terraform plan
 terraform -chdir=0-infra/terraform apply
 ```
+
+> **Shared VPC Ingress Firewall Prerequisite:** Because the Service Project GKE Ingress controller does not hold `roles/compute.securityAdmin` on the Host Project, ensure NetOps allows Google Cloud Load Balancer health-check probes (`130.211.0.0/22` and `35.191.0.0/16`) to reach `tcp:8080` on the Shared VPC. For Memorystore for Valkey Cluster (`redis_config.mode = "valkey_cluster"`), NetOps must also pre-provision a `gcp-memorystore` Service Connection Policy on the Host VPC in the target region.
+>
+> **Cloud SQL TLS (`ENCRYPTED_ONLY`):** `modules/database` enforces `ssl_mode = "ENCRYPTED_ONLY"`. `k8s/base/moodle-configmap.yaml` defaults to `DB_SSL_MODE: 'require'`, which writes `'ssl' => 'require'` into Moodle's `config.php` before running `install_database.php` over TLS.
 
 ## Connecting Outputs to Kustomize (`k8s/`)
 

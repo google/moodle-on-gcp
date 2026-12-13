@@ -33,6 +33,48 @@ moodle_apply_read_replica_config() {
   fi
 }
 
+moodle_generate_tls_config_php() {
+  cfg_file="$1"
+  php83 -r '
+    $cfg_file = $argv[1];
+    $dbtype = (string)getenv("DB_TYPE");
+    $dbssl = (string)getenv("DB_SSL_MODE");
+    $dbport = getenv("DB_HOST_PORT");
+    $dboptions = [
+      "dbpersist" => 0,
+      "dbport" => ($dbport !== false && $dbport !== "") ? (int)$dbport : "",
+      "dbsocket" => "",
+    ];
+    if ($dbtype === "mysqli" || $dbtype === "mariadb") {
+      $dboptions["dbcollation"] = "utf8mb4_unicode_ci";
+    }
+    if ($dbssl !== "") {
+      $dboptions["ssl"] = $dbssl;
+    }
+    $out  = "<?php  // Moodle configuration file\n\n";
+    $out .= "unset(\$CFG);\nglobal \$CFG;\n\$CFG = new stdClass();\n\n";
+    $out .= "\$CFG->dbtype    = " . var_export($dbtype, true) . ";\n";
+    $out .= "\$CFG->dblibrary = '\''native'\'';\n";
+    $out .= "\$CFG->dbhost    = " . var_export((string)getenv("DB_HOST"), true) . ";\n";
+    $out .= "\$CFG->dbname    = " . var_export((string)getenv("DB_NAME"), true) . ";\n";
+    $out .= "\$CFG->dbuser    = " . var_export((string)getenv("DB_USER"), true) . ";\n";
+    $out .= "\$CFG->dbpass    = " . var_export((string)getenv("DB_PASS"), true) . ";\n";
+    $out .= "\$CFG->prefix    = " . var_export((string)getenv("DB_PREFIX"), true) . ";\n";
+    $out .= "\$CFG->dboptions = " . var_export($dboptions, true) . ";\n\n";
+    $out .= "\$CFG->wwwroot   = " . var_export((string)getenv("SITE_URL"), true) . ";\n";
+    $out .= "\$CFG->dataroot  = " . var_export((string)getenv("MOODLE_DATAROOT_PATH"), true) . ";\n";
+    $out .= "\$CFG->admin     = '\''admin'\'';\n\n";
+    $out .= "\$CFG->directorypermissions = 0750;\n\n";
+    $out .= "require_once(__DIR__ . '\''/lib/setup.php'\'');\n\n";
+    $out .= "// There is no php closing tag in this file,\n";
+    $out .= "// it is intentional because it prevents trailing whitespace problems!\n";
+    if (file_put_contents($cfg_file, $out) === false) {
+      fwrite(STDERR, "ERROR: Failed to write $cfg_file\n");
+      exit(1);
+    }
+  ' "$cfg_file"
+}
+
 moodle_install_initial() {
   if [ ! -f "$MOODLE_PATH/config.php" ]; then
     printf 'Nope, not installed, so, I am setting up Moodle from MOODLE_URL ENV VAR:\n\n'
@@ -77,32 +119,41 @@ moodle_install_initial() {
     find "$MOODLE_DATAROOT_PATH" -type f -exec chmod 0640 {} +
 
     echo "Generating config.php file ..."
-    php83 -d max_input_vars=10000 \
-      "$MOODLE_PATH/admin/cli/install.php" \
-      --lang="$MOODLE_LANGUAGE" \
-      --wwwroot="$SITE_URL" \
-      --dataroot="$MOODLE_DATAROOT_PATH" \
-      --dbtype="$DB_TYPE" \
-      --dbhost="$DB_HOST" \
-      --dbport="$DB_HOST_PORT" \
-      --dbname="$DB_NAME" \
-      --dbuser="$DB_USER" \
-      --dbpass="$DB_PASS" \
-      --prefix="$DB_PREFIX" \
-      --fullname="$MOODLE_SITENAME" \
-      --shortname="$MOODLE_SITENAME" \
-      --summary="$MOODLE_SITESUMMARY" \
-      --adminuser="$MOODLE_USERNAME" \
-      --adminpass="$MOODLE_PASSWORD" \
-      --adminemail="$MOODLE_EMAIL" \
-      --non-interactive \
-      --agree-license \
-      --skip-database \
-      --allow-unstable
+    if [ -n "${DB_SSL_MODE:-}" ]; then
+      echo "Configuring encrypted database transport (DB_SSL_MODE=${DB_SSL_MODE}) in config.php ..."
+      moodle_generate_tls_config_php "$MOODLE_PATH/config.php"
+    else
+      php83 -d max_input_vars=10000 \
+        "$MOODLE_PATH/admin/cli/install.php" \
+        --lang="$MOODLE_LANGUAGE" \
+        --wwwroot="$SITE_URL" \
+        --dataroot="$MOODLE_DATAROOT_PATH" \
+        --dbtype="$DB_TYPE" \
+        --dbhost="$DB_HOST" \
+        --dbport="$DB_HOST_PORT" \
+        --dbname="$DB_NAME" \
+        --dbuser="$DB_USER" \
+        --dbpass="$DB_PASS" \
+        --prefix="$DB_PREFIX" \
+        --fullname="$MOODLE_SITENAME" \
+        --shortname="$MOODLE_SITENAME" \
+        --summary="$MOODLE_SITESUMMARY" \
+        --adminuser="$MOODLE_USERNAME" \
+        --adminpass="$MOODLE_PASSWORD" \
+        --adminemail="$MOODLE_EMAIL" \
+        --non-interactive \
+        --agree-license \
+        --skip-database \
+        --allow-unstable
+    fi
+    if [ ! -f "$MOODLE_PATH/config.php" ]; then
+      echo "ERROR: Moodle config.php was not generated; verify DB_HOST, DB_USER, DB_PASS, and DB_SSL_MODE." >&2
+      exit 1
+    fi
     echo "Done generating config.php file ..."
 
     echo "Installing database ..."
-    php83 -d max_input_vars=10000 \
+    if ! php83 -d max_input_vars=10000 \
       "$MOODLE_PATH/admin/cli/install_database.php" \
       --lang="$MOODLE_LANGUAGE" \
       --fullname="$MOODLE_SITENAME" \
@@ -111,7 +162,11 @@ moodle_install_initial() {
       --adminuser="$MOODLE_USERNAME" \
       --adminpass="$MOODLE_PASSWORD" \
       --adminemail="$MOODLE_EMAIL" \
-      --agree-license
+      --agree-license; then
+      echo "ERROR: Moodle install_database.php failed; removing incomplete config.php so next boot can retry cleanly." >&2
+      rm -fv "$MOODLE_PATH/config.php"
+      exit 1
+    fi
     echo "Done installing database ..."
 
     echo "Adding read replica settings if needed ..."
@@ -168,9 +223,17 @@ moodle_install_initial() {
       '
 
     cp "$MOODLE_PATH/config.php" "$MOODLE_PATH/config.php.bak"
-    envsubst '$REDIS_LOCK_HOST_AND_PORT $REDIS_LOCK_AUTH_STRING $REDIS_SESSION_ID_HOST $REDIS_SESSION_ID_PORT $REDIS_SESSION_ID_AUTH_STRING' < "${MOODLE_TEMPLATES_DIR}/config.php.template" \
-      | { head -n 23 "$MOODLE_PATH/config.php.bak"; cat /dev/stdin; tail -n +24 "$MOODLE_PATH/config.php.bak"; } > "$MOODLE_PATH/config.php"
-    rm -fv "$MOODLE_PATH/config.php.bak"
+    envsubst '$REDIS_LOCK_HOST_AND_PORT $REDIS_LOCK_AUTH_STRING $REDIS_SESSION_ID_HOST $REDIS_SESSION_ID_PORT $REDIS_SESSION_ID_AUTH_STRING' \
+      < "${MOODLE_TEMPLATES_DIR}/config.php.template" > /tmp/config.php.rendered
+    awk -v tmpl=/tmp/config.php.rendered '
+      /require_once/ && !inserted {
+        while ((getline line < tmpl) > 0) print line
+        close(tmpl)
+        inserted = 1
+      }
+      { print }
+    ' "$MOODLE_PATH/config.php.bak" > "$MOODLE_PATH/config.php"
+    rm -fv "$MOODLE_PATH/config.php.bak" /tmp/config.php.rendered
   fi
 
   # Avoid writing the config file

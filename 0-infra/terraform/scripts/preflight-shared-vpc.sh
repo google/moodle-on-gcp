@@ -190,6 +190,19 @@ if [ -n "$PROJECT_NUMBER" ]; then
   fi
 fi
 
+# 5. Advisory check for Google Cloud Load Balancer health-check firewall rule on Host VPC
+GCLB_FW="$(gcloud compute firewall-rules list \
+  --project="$HOST_PROJECT" \
+  --filter="network:${NETWORK_NAME} AND direction=INGRESS AND disabled=false" \
+  --format='value(name,sourceRanges,allowed)' 2>/dev/null || true)"
+if printf '%s\n' "$GCLB_FW" | grep -q '130.211.0.0/22' && printf '%s\n' "$GCLB_FW" | grep -q '35.191.0.0/16' && printf '%s\n' "$GCLB_FW" | grep -q '8080'; then
+  echo "PASS: Host VPC '$NETWORK_NAME' has an ingress firewall rule allowing GCLB health checks (130.211.0.0/22, 35.191.0.0/16) to port 8080."
+else
+  echo "WARN: Could not confirm a GCLB health-check ingress firewall rule on '$HOST_PROJECT/$NETWORK_NAME' for port 8080."
+  echo "      On Shared VPC, GKE Ingress cannot create Host Project firewalls automatically. Ask NetOps to run:"
+  echo "      gcloud compute firewall-rules create allow-gclb-hc-moodle --project=$HOST_PROJECT --network=$NETWORK_NAME --direction=INGRESS --action=ALLOW --rules=tcp:8080 --source-ranges=130.211.0.0/22,35.191.0.0/16"
+fi
+
 if [ "$FAILURES" -ne 0 ]; then
   echo "Shared VPC pre-flight failed with $FAILURES blocking issue(s)." >&2
   exit 1
