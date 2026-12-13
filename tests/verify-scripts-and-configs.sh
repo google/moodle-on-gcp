@@ -720,23 +720,40 @@ elif [[ "$*" == *"projects describe"* ]]; then
   echo "123456789012"
 elif [[ "$*" == *"subnets get-iam-policy"* ]]; then
   echo "serviceAccount:service-123456789012@container-engine-robot.iam.gserviceaccount.com"
+elif [[ "$*" == *"firewall-rules list"* ]]; then
+  if [[ "$*" == *"network:"* ]]; then
+    echo "ERROR: server-side network: filter fails on hyphenated VPC names" >&2
+    exit 1
+  fi
+  printf '%s\n' "${MOCK_GCLB_FW:-my-shared-vpc|130.211.0.0/22;35.191.0.0/16|{'IPProtocol': 'tcp', 'ports': ['8080']}}"
 fi
 SVPCEOF
 chmod +x "$MOCK_ROOT/bin/gcloud_svpc"
 mkdir -p "$MOCK_ROOT/bin_svpc"
 cp "$MOCK_ROOT/bin/gcloud_svpc" "$MOCK_ROOT/bin_svpc/gcloud"
 
-PATH="$MOCK_ROOT/bin_svpc:$PATH" bash "$MOCK_ROOT/0-infra/terraform/scripts/preflight-shared-vpc.sh" \
+SVPC_OUT="$(PATH="$MOCK_ROOT/bin_svpc:$PATH" bash "$MOCK_ROOT/0-infra/terraform/scripts/preflight-shared-vpc.sh" \
   --service-project "svc-moodle-proj" \
   --host-project "host-net-proj" \
-  --network "shared-vpc" \
+  --network "my-shared-vpc" \
   --subnet "gke-subnet" \
-  --region "us-central1" >/dev/null
+  --region "us-central1")"
+printf '%s\n' "$SVPC_OUT" | grep -q "PASS: Host VPC 'my-shared-vpc' has an ingress firewall rule allowing GCLB health checks"
+
+# Verify mismatched VPC or non-8080 rule triggers the advisory WARN (still exits 0)
+SVPC_WARN_OUT="$(MOCK_GCLB_FW="other-vpc|130.211.0.0/22;35.191.0.0/16|{'IPProtocol': 'tcp', 'ports': ['8080']}" \
+  PATH="$MOCK_ROOT/bin_svpc:$PATH" bash "$MOCK_ROOT/0-infra/terraform/scripts/preflight-shared-vpc.sh" \
+  --service-project "svc-moodle-proj" \
+  --host-project "host-net-proj" \
+  --network "my-shared-vpc" \
+  --subnet "gke-subnet" \
+  --region "us-central1")"
+printf '%s\n' "$SVPC_WARN_OUT" | grep -q "WARN: Could not confirm a GCLB health-check ingress firewall rule"
 
 if MOCK_SECONDARY_RANGES="pod-range-gke-1" PATH="$MOCK_ROOT/bin_svpc:$PATH" bash "$MOCK_ROOT/0-infra/terraform/scripts/preflight-shared-vpc.sh" \
   --service-project "svc-moodle-proj" \
   --host-project "host-net-proj" \
-  --network "shared-vpc" \
+  --network "my-shared-vpc" \
   --subnet "gke-subnet" \
   --region "us-central1" >/dev/null 2>&1; then
   echo "FAIL: preflight-shared-vpc.sh must fail when services secondary range is missing." >&2
