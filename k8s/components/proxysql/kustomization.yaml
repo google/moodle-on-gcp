@@ -16,3 +16,36 @@ kind: Component
 
 resources:
 - moodle-proxysql.yaml
+
+# Route Moodle web and optional upload pods through moodle-proxysql:6033 (writer)
+# and moodle-proxysql:6034 (optional read replica via Moodle's native
+# moodle_read_replica_trait) while keeping the real Cloud SQL Primary and Read
+# Replica IPs in moodle-configmap for ProxySQL itself (eliminating circular
+# DB_HOST references and preserving read-after-write consistency).
+patches:
+- target:
+    group: apps
+    version: v1
+    kind: Deployment
+    name: ^moodle-deployment(-uploads)?$
+  patch: |-
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: ignored
+    spec:
+      template:
+        spec:
+          containers:
+          - name: moodle
+            env:
+            - name: DB_HOST
+              value: "moodle-proxysql"
+              valueFrom: null
+            - name: DB_HOST_PORT
+              value: "6033"
+              valueFrom: null
+            - name: DB_PROXY_READ_HOST
+              value: "moodle-proxysql"
+            - name: DB_PROXY_READ_PORT
+              value: "6034"

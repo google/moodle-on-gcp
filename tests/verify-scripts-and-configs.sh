@@ -39,28 +39,38 @@ print(f"PASS: Validated {checked} YAML files successfully.")
 PYEOF
 
 if command -v kubectl >/dev/null 2>&1; then
-  for overlay in k8s/base k8s/overlays/default k8s/overlays/regional-pd k8s/overlays/production-ha k8s/overlays/sample-pt-br; do
+  for overlay in k8s/base k8s/overlays/default k8s/overlays/regional-pd k8s/overlays/gke-standard-nfs-ganesha k8s/overlays/production-ha k8s/overlays/sample-pt-br; do
     kubectl kustomize "$overlay" >/dev/null
   done
-  # Verify Regional PD overlay removes HPA and forces single-replica RWO deployment
+  # Verify Regional PD overlay removes HPA, forces single-replica RWO deployment, and includes ProxySQL by default
   REG_PD_RENDERED="$(kubectl kustomize k8s/overlays/regional-pd)"
-  if printf '%s\n' "$REG_PD_RENDERED" | grep -q 'kind: HorizontalPodAutoscaler'; then
+  if [[ "$REG_PD_RENDERED" == *'kind: HorizontalPodAutoscaler'* ]]; then
     echo "FAIL: k8s/overlays/regional-pd must not render HorizontalPodAutoscaler (RWO storage)." >&2
     exit 1
   fi
-  printf '%s\n' "$REG_PD_RENDERED" | grep -q 'claimName: pvc-regional-pd'
-  printf '%s\n' "$REG_PD_RENDERED" | grep -q 'replicas: 1'
+  [[ "$REG_PD_RENDERED" == *'claimName: pvc-regional-pd'* ]]
+  [[ "$REG_PD_RENDERED" == *'replicas: 1'* ]]
+  [[ "$REG_PD_RENDERED" == *'name: moodle-proxysql'* ]]
+  [[ "$REG_PD_RENDERED" == *'value: moodle-proxysql'* ]]
 
-  # Verify production-ha overlay wires uploads, ProxySQL, Ingress upload routes, and SSL redirect
+  # Verify gke-standard-nfs-ganesha overlay keeps HPA, mounts RWX pvc-nfs-ganesha, enables DAC_READ_SEARCH on NFS pod only, and includes ProxySQL
+  GANESHA_RENDERED="$(kubectl kustomize k8s/overlays/gke-standard-nfs-ganesha)"
+  [[ "$GANESHA_RENDERED" == *'kind: HorizontalPodAutoscaler'* ]]
+  [[ "$GANESHA_RENDERED" == *'name: moodle-nfs-ganesha'* ]]
+  [[ "$GANESHA_RENDERED" == *'claimName: pvc-nfs-ganesha'* ]]
+  [[ "$GANESHA_RENDERED" == *'DAC_READ_SEARCH'* ]]
+  [[ "$GANESHA_RENDERED" == *'name: moodle-proxysql'* ]]
+
+  # Verify production-ha overlay wires uploads, ProxySQL (for both web & uploads), Ingress upload routes, and SSL redirect
   PROD_HA_RENDERED="$(kubectl kustomize k8s/overlays/production-ha)"
-  printf '%s\n' "$PROD_HA_RENDERED" | grep -q 'name: moodle-deployment-uploads'
-  printf '%s\n' "$PROD_HA_RENDERED" | grep -q 'name: moodle-proxysql'
-  printf '%s\n' "$PROD_HA_RENDERED" | grep -q 'path: /webservice/upload.php'
-  printf '%s\n' "$PROD_HA_RENDERED" | grep -q 'moodle-google-managed-certificate'
+  [[ "$PROD_HA_RENDERED" == *'name: moodle-deployment-uploads'* ]]
+  [[ "$PROD_HA_RENDERED" == *'name: moodle-proxysql'* ]]
+  [[ "$PROD_HA_RENDERED" == *'path: /webservice/upload.php'* ]]
+  [[ "$PROD_HA_RENDERED" == *'moodle-google-managed-certificate'* ]]
 
   # Verify sample-pt-br overlay applies pt_BR localization
   PT_BR_RENDERED="$(kubectl kustomize k8s/overlays/sample-pt-br)"
-  printf '%s\n' "$PT_BR_RENDERED" | grep -q 'MOODLE_LANGUAGE: pt_BR'
+  [[ "$PT_BR_RENDERED" == *'MOODLE_LANGUAGE: pt_BR'* ]]
   echo "PASS: All Kustomize overlays rendered and verified with kubectl kustomize."
 else
   echo "SKIP: kubectl not found in PATH; skipping kubectl kustomize render checks."
@@ -118,11 +128,17 @@ done
 for php_cfg in 4-moodle-image-builder/base/etc/php83/php.ini 4-moodle-image-builder/base/etc/php83/php.ini-template; do
   grep -q 'opcache.max_accelerated_files=32531' "$php_cfg"
   grep -q 'opcache.memory_consumption=256' "$php_cfg"
+  grep -q 'opcache.revalidate_freq=60' "$php_cfg"
+  grep -q 'opcache.enable_file_override=1' "$php_cfg"
+  grep -q 'realpath_cache_size = 16384k' "$php_cfg"
 done
+grep -q '^env\[DB_PROXY_READ_HOST\] = \$DB_PROXY_READ_HOST$' 4-moodle-image-builder/base/etc/php83/php-fpm.d/moodle.conf
 
-# 7. Verify local_redislock pre-autoloader file check in config.php.template and direct public/local extraction
+# 7. Verify local_redislock pre-autoloader file check in config.php.template, direct public/local extraction, and RWX bootstrap leader lock
 grep -q "is_readable(__DIR__ . '/public/local/redislock/classes/lock/redis_lock_factory.php')" 4-moodle-image-builder/config.php.template
 grep -q 'REDISLOCK_TARGET_DIR="\$MOODLE_PATH/public/local/redislock"' "$SETUP_MOOSH_LIB"
+grep -q '\.moodle-bootstrap\.lock' 4-moodle-image-builder/base/opt/setup_moodle.sh
+grep -q '\.moodle-bootstrap-done' 4-moodle-image-builder/base/opt/setup_moodle.sh
 echo "PASS: setup_moodle.sh, opt/lib/*.sh & config.php.template security & performance invariants verified."
 
 echo "=== [4/6] Unit-testing opt/lib/02_moodle_install.sh read-replica & 05_redis_muc_and_cron.sh edge cases ==="
@@ -167,6 +183,19 @@ grep -q "'dbpersist' => true," "$TMP_TEST_DIR/config_full.php"
 grep -q "getenv('DB_READ_REPLICA_PASSWORD')" "$TMP_TEST_DIR/config_full.php"
 if grep -q "p@ss" "$TMP_TEST_DIR/config_full.php"; then
   echo "FAIL: plaintext password leaked into config_full.php." >&2
+  exit 1
+fi
+
+# Case C2: Read replica routed via dual-port ProxySQL (DB_PROXY_READ_HOST/PORT) + placeholder guard
+create_mock_config "$TMP_TEST_DIR/config_proxysql_ro.php"
+DB_READ_REPLICA_HOST="10.9.0.5" DB_PROXY_READ_HOST="moodle-proxysql" DB_PROXY_READ_PORT="6034" moodle_apply_read_replica_config "$TMP_TEST_DIR/config_proxysql_ro.php"
+grep -q "getenv('DB_PROXY_READ_HOST')" "$TMP_TEST_DIR/config_proxysql_ro.php"
+grep -q "getenv('DB_PROXY_READ_PORT')" "$TMP_TEST_DIR/config_proxysql_ro.php"
+
+create_mock_config "$TMP_TEST_DIR/config_placeholder_ro.php"
+DB_READ_REPLICA_HOST="<YOUR-REPLICA>" DB_PROXY_READ_HOST="moodle-proxysql" moodle_apply_read_replica_config "$TMP_TEST_DIR/config_placeholder_ro.php"
+if grep -q "readonly" "$TMP_TEST_DIR/config_placeholder_ro.php"; then
+  echo "FAIL: readonly block must not be added when DB_READ_REPLICA_HOST is a placeholder." >&2
   exit 1
 fi
 
@@ -348,7 +377,52 @@ MOOSHEOF
   grep -q 'cache-add-redis-store .* Application 10.0.0.20:6379' "$MOOSH_MUC_LOG"
   grep -q 'cache-edit-mappings --application Application --session Session' "$MOOSH_MUC_LOG"
 )
-echo "PASS: All read-replica, rootless config migration, rootless cron worker, PVC migration Job, and Redis Cluster MUC edge cases verified."
+
+# Case I: ProxySQL render-and-start.sh escapes &, |, ", \ in DB_PASS, enables TLS, and wires optional Read Replica hostgroup 20
+(
+  PROXY_TEST="$TMP_TEST_DIR/proxysql_test"
+  mkdir -p "$PROXY_TEST/bin"
+  python3 - "$REPO_ROOT/k8s/components/proxysql/moodle-proxysql.yaml" "$PROXY_TEST/render-and-start.sh" <<'PYEOF'
+import sys, yaml
+docs = list(yaml.safe_load_all(open(sys.argv[1], encoding="utf-8")))
+cm = [d for d in docs if d and d.get("kind") == "ConfigMap"][0]
+open(sys.argv[2], "w", encoding="utf-8").write(cm["data"]["render-and-start.sh"])
+PYEOF
+  chmod +x "$PROXY_TEST/render-and-start.sh"
+  sh -n "$PROXY_TEST/render-and-start.sh"
+
+  cat > "$PROXY_TEST/bin/proxysql" <<'PXEOF'
+#!/bin/sh
+cp /tmp/proxysql.cnf "$PROXY_CAPTURED_CNF"
+exit 0
+PXEOF
+  chmod +x "$PROXY_TEST/bin/proxysql"
+
+  PROXY_CAPTURED_CNF="$PROXY_TEST/out.cnf" \
+    PATH="$PROXY_TEST/bin:$PATH" \
+    DB_HOST="10.9.0.3" \
+    DB_HOST_PORT="3306" \
+    DB_NAME="moodle" \
+    DB_USER="moodle" \
+    DB_PASS='a&b|c"d\e' \
+    DB_SSL_MODE="require" \
+    DB_READ_REPLICA_HOST="10.9.0.4" \
+    DB_READ_REPLICA_PORT="3306" \
+    sh "$PROXY_TEST/render-and-start.sh"
+
+  grep -qF 'password="a&b|c\"d\\e"' "$PROXY_TEST/out.cnf"
+  grep -qF 'have_ssl=true' "$PROXY_TEST/out.cnf"
+  grep -qF 'use_ssl=1' "$PROXY_TEST/out.cnf"
+  grep -qF 'default_authentication_plugin="caching_sha2_password"' "$PROXY_TEST/out.cnf"
+  grep -qF 'interfaces="0.0.0.0:6033;0.0.0.0:6034"' "$PROXY_TEST/out.cnf"
+  grep -qF 'proxy_port=6033' "$PROXY_TEST/out.cnf"
+  grep -qF 'proxy_port=6034' "$PROXY_TEST/out.cnf"
+  grep -qF 'address="10.9.0.4"' "$PROXY_TEST/out.cnf"
+  grep -qF 'hostgroup=20' "$PROXY_TEST/out.cnf"
+  grep -qF 'destination_hostgroup=20' "$PROXY_TEST/out.cnf"
+  rm -fv /tmp/proxysql.cnf >/dev/null 2>&1 || true
+)
+echo "PASS: All read-replica, rootless config migration, rootless cron worker, PVC migration Job, Redis Cluster MUC, and ProxySQL edge cases verified."
 
 echo "=== [4b/6] Unit-testing declarative MOODLE_AUTOUPGRADE reconciliation & double-checked locking ==="
 (
@@ -753,9 +827,9 @@ test -f "$OVERLAY_FS/kustomization.yaml"
 grep -q "s''ec/ret&1" "$OVERLAY_FS/moodle-optional-secrets-patch.yaml"
 if command -v kubectl >/dev/null 2>&1; then
   FS_OUT="$(kubectl kustomize "$OVERLAY_FS")"
-  printf '%s\n' "$FS_OUT" | grep -q 'mountPath: /moodleroot-custom/moodle'
-  printf '%s\n' "$FS_OUT" | grep -q 'subPath: moodleroot-custom/etc/nginx-uploads'
-  printf '%s\n' "$FS_OUT" | grep -q 'name: moodle-proxysql'
+  [[ "$FS_OUT" == *'mountPath: /moodleroot-custom/moodle'* ]]
+  [[ "$FS_OUT" == *'subPath: moodleroot-custom/etc/nginx-uploads'* ]]
+  [[ "$FS_OUT" == *'name: moodle-proxysql'* ]]
 fi
 
 OVERLAY_RPD="$MOCK_ROOT/k8s/overlays/test-rpd"
@@ -767,9 +841,41 @@ ENVS_FILE="$MOCK_ROOT/0-infra/envs.sh" \
   bash "$MOCK_ROOT/k8s/create-overlay.sh" >/dev/null
 if command -v kubectl >/dev/null 2>&1; then
   RPD_OUT="$(kubectl kustomize "$OVERLAY_RPD")"
-  printf '%s\n' "$RPD_OUT" | grep -q 'claimName: pvc-regional-pd'
-  if printf '%s\n' "$RPD_OUT" | grep -q 'kind: HorizontalPodAutoscaler'; then
+  [[ "$RPD_OUT" == *'claimName: pvc-regional-pd'* ]]
+  [[ "$RPD_OUT" == *'name: moodle-proxysql'* ]]
+  if [[ "$RPD_OUT" == *'kind: HorizontalPodAutoscaler'* ]]; then
     echo "FAIL: Generated regional-pd overlay must not include HorizontalPodAutoscaler." >&2
+    exit 1
+  fi
+fi
+
+OVERLAY_GANESHA="$MOCK_ROOT/k8s/overlays/test-nfs-ganesha"
+ENVS_FILE="$MOCK_ROOT/0-infra/envs.sh" \
+  OUT_DIR="$OVERLAY_GANESHA" \
+  STORAGE_TYPE="nfs-ganesha" \
+  ENABLE_UPLOADS="true" \
+  ENABLE_SMTP="false" \
+  bash "$MOCK_ROOT/k8s/create-overlay.sh" >/dev/null
+if command -v kubectl >/dev/null 2>&1; then
+  GAN_OUT="$(kubectl kustomize "$OVERLAY_GANESHA")"
+  [[ "$GAN_OUT" == *'name: moodle-nfs-ganesha'* ]]
+  [[ "$GAN_OUT" == *'claimName: pvc-nfs-ganesha'* ]]
+  [[ "$GAN_OUT" == *'name: moodle-deployment-uploads'* ]]
+  [[ "$GAN_OUT" == *'name: moodle-proxysql'* ]]
+  [[ "$GAN_OUT" == *'kind: HorizontalPodAutoscaler'* ]]
+fi
+
+OVERLAY_PGSQL="$MOCK_ROOT/k8s/overlays/test-pgsql"
+ENVS_FILE="$MOCK_ROOT/0-infra/envs.sh" \
+  OUT_DIR="$OVERLAY_PGSQL" \
+  DB_TYPE="pgsql" \
+  STORAGE_TYPE="regional-pd" \
+  ENABLE_SMTP="false" \
+  bash "$MOCK_ROOT/k8s/create-overlay.sh" >/dev/null
+if command -v kubectl >/dev/null 2>&1; then
+  PG_OUT="$(kubectl kustomize "$OVERLAY_PGSQL")"
+  if [[ "$PG_OUT" == *'name: moodle-proxysql'* ]]; then
+    echo "FAIL: Generated pgsql overlay must not enable ProxySQL." >&2
     exit 1
   fi
 fi
@@ -908,6 +1014,12 @@ grep -q 'try_files \$uri \$uri/ /r.php;' 4-moodle-image-builder/base/etc/nginx/n
 grep -q 'try_files \$fastcgi_script_name /r.php;' 4-moodle-image-builder/base/etc/nginx/nginx.conf-template
 test -f k8s/components/proxysql/moodle-proxysql.yaml
 grep -q 'multiplexing=true' k8s/components/proxysql/moodle-proxysql.yaml
+grep -q 'use_ssl=${USE_SSL}' k8s/components/proxysql/moodle-proxysql.yaml
+grep -q 'have_ssl=${HAVE_SSL}' k8s/components/proxysql/moodle-proxysql.yaml
+grep -q 'value: "moodle-proxysql"' k8s/components/proxysql/kustomization.yaml
+test -f k8s/components/storage-nfs-ganesha/nfs-ganesha-server.yaml
+grep -q 'DAC_READ_SEARCH' k8s/components/storage-nfs-ganesha/nfs-ganesha-server.yaml
+test -f k8s/overlays/gke-standard-nfs-ganesha/kustomization.yaml
 grep -q 'startupProbe:' k8s/base/moodle-deployment.yaml
 grep -q 'readinessProbe:' k8s/base/moodle-deployment.yaml
 grep -q 'livenessProbe:' k8s/base/moodle-deployment.yaml

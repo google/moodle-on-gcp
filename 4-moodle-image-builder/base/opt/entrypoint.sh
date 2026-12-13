@@ -14,7 +14,21 @@
 
 set -e
 
-/opt/setup_moodle.sh
+SETUP_PID=""
+cleanup_bootstrap() {
+  if [ -n "$SETUP_PID" ]; then
+    kill -TERM "$SETUP_PID" 2>/dev/null || true
+    wait "$SETUP_PID" 2>/dev/null || true
+  fi
+  exit 143
+}
+
+trap cleanup_bootstrap TERM INT
+
+/opt/setup_moodle.sh &
+SETUP_PID=$!
+wait "$SETUP_PID"
+SETUP_PID=""
 
 CRON_PID=""
 if [ "${MOODLE_ENABLE_IN_POD_CRON:-true}" = "true" ]; then

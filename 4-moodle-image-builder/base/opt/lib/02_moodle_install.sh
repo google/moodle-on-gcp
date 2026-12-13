@@ -24,12 +24,15 @@ moodle_apply_read_replica_config() {
   if [ "${DB_PERSIST:-false}" = "true" ]; then
     sed -i "s/'dbpersist' => 0,/'dbpersist' => true,/" "$cfg_file"
   fi
-  if [ -n "$DB_READ_REPLICA_HOST" ]; then
-    if [ -n "$DB_READ_REPLICA_USER" ] && [ -n "$DB_READ_REPLICA_PASSWORD" ] && [ -n "$DB_READ_REPLICA_PORT" ]; then
-      sed -i '/\$CFG->dboptions/a \ \ '\''readonly'\'' => [ '\''instance'\'' => [ '\''dbhost'\'' => getenv('\''DB_READ_REPLICA_HOST'\''), '\''dbport'\'' => getenv('\''DB_READ_REPLICA_PORT'\''), '\''dbuser'\'' => getenv('\''DB_READ_REPLICA_USER'\''), '\''dbpass'\'' => getenv('\''DB_READ_REPLICA_PASSWORD'\'') ] ],' "$cfg_file"
-    else
-      sed -i '/\$CFG->dboptions/a \ \ '\''readonly'\'' => [ '\''instance'\'' => [ getenv('\''DB_READ_REPLICA_HOST'\'') ] ],' "$cfg_file"
-    fi
+  case "${DB_READ_REPLICA_HOST:-}" in
+    ''|\<*) return 0 ;;
+  esac
+  if [ -n "${DB_PROXY_READ_HOST:-}" ]; then
+    sed -i '/\$CFG->dboptions/a \ \ '\''readonly'\'' => [ '\''instance'\'' => [ '\''dbhost'\'' => getenv('\''DB_PROXY_READ_HOST'\''), '\''dbport'\'' => (int)(getenv('\''DB_PROXY_READ_PORT'\'') ?: 6034) ], '\''connecttimeout'\'' => 2, '\''latency'\'' => 0.5 ],' "$cfg_file"
+  elif [ -n "$DB_READ_REPLICA_USER" ] && [ -n "$DB_READ_REPLICA_PASSWORD" ] && [ -n "$DB_READ_REPLICA_PORT" ]; then
+    sed -i '/\$CFG->dboptions/a \ \ '\''readonly'\'' => [ '\''instance'\'' => [ '\''dbhost'\'' => getenv('\''DB_READ_REPLICA_HOST'\''), '\''dbport'\'' => getenv('\''DB_READ_REPLICA_PORT'\''), '\''dbuser'\'' => getenv('\''DB_READ_REPLICA_USER'\''), '\''dbpass'\'' => getenv('\''DB_READ_REPLICA_PASSWORD'\'') ] ],' "$cfg_file"
+  else
+    sed -i '/\$CFG->dboptions/a \ \ '\''readonly'\'' => [ '\''instance'\'' => [ getenv('\''DB_READ_REPLICA_HOST'\'') ] ],' "$cfg_file"
   fi
 }
 
@@ -81,24 +84,29 @@ moodle_install_initial() {
     printf '%s ...\n\n' "$MOODLE_URL"
     echo "Hang tight, this will take a while !"
 
-    echo "Downloading MOODLE files ..."
-    curl --silent --location "$MOODLE_URL" --output /tmp/moodle.tar.gz
-    if [ -n "$MOODLE_SHA256" ]; then
-      echo "Verifying MOODLE files checksum ..."
-      if ! echo "$MOODLE_SHA256  /tmp/moodle.tar.gz" | sha256sum -c -; then
-        echo "ERROR: MOODLE checksum verification failed!" >&2
-        rm -fv /tmp/moodle.tar.gz
-        exit 1
+    if [ ! -f "$MOODLE_PATH/.moodle-extracted" ]; then
+      echo "Downloading MOODLE files ..."
+      curl --silent --location "$MOODLE_URL" --output /tmp/moodle.tar.gz
+      if [ -n "$MOODLE_SHA256" ]; then
+        echo "Verifying MOODLE files checksum ..."
+        if ! echo "$MOODLE_SHA256  /tmp/moodle.tar.gz" | sha256sum -c -; then
+          echo "ERROR: MOODLE checksum verification failed!" >&2
+          rm -fv /tmp/moodle.tar.gz
+          exit 1
+        fi
+        echo "MOODLE checksum verified."
+      else
+        echo "WARNING: MOODLE_SHA256 is not set. Skipping checksum verification."
       fi
-      echo "MOODLE checksum verified."
-    else
-      echo "WARNING: MOODLE_SHA256 is not set. Skipping checksum verification."
-    fi
 
-    echo "Extracting MOODLE files ..."
-    tar -xzf /tmp/moodle.tar.gz --totals=USR1 --strip-components=1 -C "$MOODLE_PATH/"
-    rm -fv /tmp/moodle.tar.gz
-    printf 'Done downloading and extracting MOODLE files ...\n\n'
+      echo "Extracting MOODLE files ..."
+      tar -xzf /tmp/moodle.tar.gz --totals=USR1 --strip-components=1 -C "$MOODLE_PATH/"
+      rm -fv /tmp/moodle.tar.gz
+      touch "$MOODLE_PATH/.moodle-extracted"
+      printf 'Done downloading and extracting MOODLE files ...\n\n'
+    else
+      echo "Moodle source tree already extracted ($MOODLE_PATH/.moodle-extracted); resuming bootstrap ..."
+    fi
 
     if [ "$(id -u)" -eq 0 ]; then
       echo "Setting proper ownership on moodle root and data directories ..."

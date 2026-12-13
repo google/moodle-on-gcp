@@ -157,4 +157,9 @@ resource "google_sql_database_instance" "read_replica" {
       ssl_mode        = "ENCRYPTED_ONLY"
     }
   }
+
+  depends_on = [
+    google_sql_database.moodle,
+    google_sql_user.moodle,
+  ]
 }

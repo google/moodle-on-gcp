@@ -24,6 +24,7 @@ ENVS_FILE="${ENVS_FILE:-$REPO_ROOT/0-infra/envs.sh}"
 OUT_DIR="${OUT_DIR:-$SCRIPT_DIR/overlays/local}"
 
 # Preserve explicit caller environment overrides before sourcing envs.sh
+_CALLER_DB_TYPE="${DB_TYPE:-}"
 _CALLER_STORAGE_TYPE="${STORAGE_TYPE:-}"
 _CALLER_ENABLE_UPLOADS="${ENABLE_UPLOADS:-}"
 _CALLER_ENABLE_PROXYSQL="${ENABLE_PROXYSQL:-}"
@@ -34,15 +35,26 @@ _CALLER_MOODLE_ROOT_PATH_NO_SLASH="${MOODLE_ROOT_PATH_NO_SLASH:-}"
 # shellcheck source=../0-infra/envs.sh
 source "$ENVS_FILE"
 
+DB_TYPE="${_CALLER_DB_TYPE:-${DB_TYPE:-mysqli}}"
 STORAGE_TYPE="${_CALLER_STORAGE_TYPE:-${STORAGE_TYPE:-filestore}}"
 ENABLE_UPLOADS="${_CALLER_ENABLE_UPLOADS:-${ENABLE_UPLOADS:-false}}"
-ENABLE_PROXYSQL="${_CALLER_ENABLE_PROXYSQL:-${ENABLE_PROXYSQL:-false}}"
+if [ "$DB_TYPE" = "mysqli" ]; then
+  _DEFAULT_PROXYSQL="true"
+else
+  _DEFAULT_PROXYSQL="false"
+fi
+ENABLE_PROXYSQL="${_CALLER_ENABLE_PROXYSQL:-${ENABLE_PROXYSQL:-$_DEFAULT_PROXYSQL}}"
 ENABLE_SSL_REDIRECT="${_CALLER_ENABLE_SSL_REDIRECT:-${ENABLE_SSL_REDIRECT:-true}}"
 FILESTORE_IP="${_CALLER_FILESTORE_IP:-${FILESTORE_IP:-${FILESTORE_IP_ADDRESS:-<YOUR-FILESTORE-INTERNAL-IP>}}}"
 MOODLE_ROOT_PATH_NO_SLASH="${_CALLER_MOODLE_ROOT_PATH_NO_SLASH:-${MOODLE_ROOT_PATH_NO_SLASH:-moodleroot-instance1}}"
 
+if [ "$DB_TYPE" != "mysqli" ] && [ "$ENABLE_PROXYSQL" = "true" ]; then
+  echo "WARNING: ProxySQL only supports MySQL (DB_TYPE=mysqli); disabling proxysql component for DB_TYPE=${DB_TYPE}." >&2
+  ENABLE_PROXYSQL="false"
+fi
+
 if [ "$STORAGE_TYPE" = "regional-pd" ] && [ "$ENABLE_UPLOADS" = "true" ]; then
-  echo "WARNING: ENABLE_UPLOADS=true requires ReadWriteMany storage (filestore); disabling uploads component for regional-pd." >&2
+  echo "WARNING: ENABLE_UPLOADS=true requires ReadWriteMany storage (filestore or nfs-ganesha); disabling uploads component for regional-pd." >&2
   ENABLE_UPLOADS="false"
 fi
 
@@ -77,15 +89,18 @@ fi
 mkdir -p "$OUT_DIR"
 
 COMPONENTS=""
+if [ "$ENABLE_UPLOADS" = "true" ]; then
+  COMPONENTS="${COMPONENTS}- ../../components/uploads
+"
+fi
 if [ "$STORAGE_TYPE" = "regional-pd" ]; then
   COMPONENTS="${COMPONENTS}- ../../components/storage-regional-pd
 "
+elif [ "$STORAGE_TYPE" = "nfs-ganesha" ]; then
+  COMPONENTS="${COMPONENTS}- ../../components/storage-nfs-ganesha
+"
 else
   COMPONENTS="${COMPONENTS}- ../../components/storage-filestore
-"
-fi
-if [ "$ENABLE_UPLOADS" = "true" ]; then
-  COMPONENTS="${COMPONENTS}- ../../components/uploads
 "
 fi
 if [ "$ENABLE_PROXYSQL" = "true" ]; then
@@ -98,7 +113,7 @@ if [ "$ENABLE_SSL_REDIRECT" = "true" ]; then
 fi
 
 # Generate storage patches matching envs.sh
-if [ "$STORAGE_TYPE" = "regional-pd" ]; then
+if [ "$STORAGE_TYPE" = "regional-pd" ] || [ "$STORAGE_TYPE" = "nfs-ganesha" ]; then
   cat > "$OUT_DIR/storage-patch.yaml" <<EOF
 ---
 apiVersion: storage.k8s.io/v1

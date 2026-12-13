@@ -19,4 +19,5 @@ resources:
 
 components:
 - ../../components/storage-regional-pd
+- ../../components/proxysql
 - ../../components/ssl-redirect

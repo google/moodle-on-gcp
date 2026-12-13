@@ -64,7 +64,7 @@ bash -n 0-infra/*.sh 0-infra/terraform/scripts/*.sh 4-moodle-image-builder/build
 sh -n 4-moodle-image-builder/scripts/*.sh 4-moodle-image-builder/base/opt/*.sh 4-moodle-image-builder/base/opt/lib/*.sh
 
 # 3. Validate all Kustomize overlays render cleanly
-for overlay in k8s/base k8s/overlays/default k8s/overlays/regional-pd k8s/overlays/production-ha k8s/overlays/sample-pt-br; do
+for overlay in k8s/base k8s/overlays/default k8s/overlays/regional-pd k8s/overlays/gke-standard-nfs-ganesha k8s/overlays/production-ha k8s/overlays/sample-pt-br; do
   kubectl kustomize "$overlay" >/dev/null
 done
 

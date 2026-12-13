@@ -19,4 +19,5 @@ resources:
 
 components:
 - ../../components/storage-filestore
+- ../../components/proxysql
 - ../../components/ssl-redirect

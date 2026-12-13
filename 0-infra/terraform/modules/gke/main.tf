@@ -98,11 +98,32 @@ resource "google_container_cluster" "standard" {
   location                    = var.region
   network                     = var.network_id
   subnetwork                  = var.subnetwork_id
-  initial_node_count          = 0
+  remove_default_node_pool    = true
+  initial_node_count          = 1
   datapath_provider           = "ADVANCED_DATAPATH"
   enable_intranode_visibility = true
   deletion_protection         = var.gke_config.deletion_protection
   resource_labels             = var.labels
+
+  # Ensure the temporary default pool complies with constraints/compute.requireShieldedVm
+  # and least-privilege node SA org policies before remove_default_node_pool deletes it.
+  node_config {
+    service_account = google_service_account.gke_nodes.email
+    oauth_scopes    = ["https://www.googleapis.com/auth/cloud-platform"]
+
+    shielded_instance_config {
+      enable_secure_boot          = true
+      enable_integrity_monitoring = true
+    }
+
+    workload_metadata_config {
+      mode = "GKE_METADATA"
+    }
+  }
+
+  lifecycle {
+    ignore_changes = [node_config]
+  }
 
   release_channel {
     channel = var.gke_config.release_channel
