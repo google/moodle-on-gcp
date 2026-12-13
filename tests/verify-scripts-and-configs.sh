@@ -18,9 +18,10 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
 
 echo "=== [1/6] Validating Bash & POSIX sh syntax across all scripts ==="
-bash -n 0-infra/*.sh 0-infra/terraform/scripts/*.sh 4-moodle-image-builder/build-nginx-based-image.sh k8s/create-overlay.sh
-sh -n 4-moodle-image-builder/scripts/*.sh 4-moodle-image-builder/base/opt/*.sh 4-moodle-image-builder/base/opt/lib/*.sh
-echo "PASS: All shell scripts passed syntax validation."
+bash -n 0-infra/*.sh 0-infra/terraform/scripts/*.sh 4-moodle-image-builder/build-nginx-based-image.sh k8s/create-overlay.sh tests/load/run_load_step.sh
+sh -n 4-moodle-image-builder/scripts/*.sh 4-moodle-image-builder/base/opt/*.sh 4-moodle-image-builder/base/opt/lib/*.sh tests/load/entrypoint.sh
+python3 -c 'import ast, sys; ast.parse(open(sys.argv[1], encoding="utf-8").read())' tests/load/aggregate_k6.py
+echo "PASS: All shell and Python helper scripts passed syntax validation."
 
 echo "=== [2/6] Validating all Kubernetes YAML manifests and Kustomize overlays ==="
 python3 - <<'PYEOF'
@@ -107,10 +108,16 @@ for nginx_cfg in 4-moodle-image-builder/base/etc/nginx/nginx.conf 4-moodle-image
   grep -q 'location \^~ /localcachedir/' "$nginx_cfg"
   grep -q 'location \^~ /dataroot/' "$nginx_cfg"
   grep -q 'yui_combo' "$nginx_cfg"
+  grep -q 'keepalive_timeout 650;' "$nginx_cfg"
+  grep -q 'fastcgi_buffers 32 32k;' "$nginx_cfg"
   if grep -q '#allow 127.0.0.1;' "$nginx_cfg" || grep -q '#deny all;' "$nginx_cfg"; then
     echo "FAIL: fpm-status/fpm-ping ACL is still commented out in $nginx_cfg" >&2
     exit 1
   fi
+done
+for php_cfg in 4-moodle-image-builder/base/etc/php83/php.ini 4-moodle-image-builder/base/etc/php83/php.ini-template; do
+  grep -q 'opcache.max_accelerated_files=32531' "$php_cfg"
+  grep -q 'opcache.memory_consumption=256' "$php_cfg"
 done
 
 # 7. Verify local_redislock pre-autoloader file check in config.php.template and direct public/local extraction
@@ -279,7 +286,69 @@ EOF
   [ "$(stat -c '%a' "$ROOT_SUB/moodle/config.php")" = "444" ]
   test -f "$ROOT_SUB/moodledata/.rootless-migrated"
 )
-echo "PASS: All read-replica, rootless config migration, rootless cron worker, and PVC migration Job edge cases verified."
+
+# Case H: moodle_configure_redis_muc uses native core_cache\config_writer for Cluster endpoints and Moosh for standalone Redis
+(
+  # shellcheck source=../4-moodle-image-builder/base/opt/lib/05_redis_muc_and_cron.sh
+  . "$REPO_ROOT/$SETUP_REDIS_CRON_LIB"
+  MUC_TEST="$TMP_TEST_DIR/muc_test"
+  mkdir -p "$MUC_TEST/bin" "$MUC_TEST/cluster_data/moosh" "$MUC_TEST/single_data/moosh"
+  PHP_MUC_LOG="$MUC_TEST/php_muc.log"
+  MOOSH_MUC_LOG="$MUC_TEST/moosh_muc.log"
+  : > "$PHP_MUC_LOG"
+  : > "$MOOSH_MUC_LOG"
+
+  cat > "$MUC_TEST/bin/mock_php83" <<PHPEOF
+#!/bin/sh
+printf '%s\n' "\$*" > "$PHP_MUC_LOG"
+exit 0
+PHPEOF
+  cat > "$MUC_TEST/bin/moosh" <<MOOSHEOF
+#!/bin/sh
+printf 'moosh %s\n' "\$*" >> "$MOOSH_MUC_LOG"
+exit 0
+MOOSHEOF
+  chmod +x "$MUC_TEST/bin/mock_php83" "$MUC_TEST/bin/moosh"
+
+  # Cluster endpoints (comma-separated): must invoke PHP_BIN with clustermode + MODE_SESSION, never moosh
+  PATH="$MUC_TEST/bin:$PATH" \
+    PHP_BIN="$MUC_TEST/bin/mock_php83" \
+    MOODLE_PATH="$MUC_TEST/moodle" \
+    MOODLE_DATAROOT_PATH="$MUC_TEST/cluster_data" \
+    REDIS_SESSION_IP_AND_PORT="10.0.0.10:6379,10.0.0.11:6379" \
+    REDIS_APP_IP_AND_PORT="10.0.0.10:6379,10.0.0.11:6379" \
+    moodle_configure_redis_muc >/dev/null
+
+  grep -q 'core_cache\\config_writer' "$PHP_MUC_LOG"
+  grep -q '"clustermode"' "$PHP_MUC_LOG"
+  grep -q 'MODE_SESSION' "$PHP_MUC_LOG"
+  test -f "$MUC_TEST/cluster_data/moosh/.redis-session-mapping-done"
+  test -f "$MUC_TEST/cluster_data/moosh/.redis-app-mapping-done"
+  if [ -s "$MOOSH_MUC_LOG" ]; then
+    echo "FAIL: moodle_configure_redis_muc must not invoke moosh when comma-separated cluster endpoints are provided." >&2
+    exit 1
+  fi
+
+  # Single-node endpoint: must fall back to moosh cache-add-redis-store + cache-edit-mappings
+  : > "$PHP_MUC_LOG"
+  : > "$MOOSH_MUC_LOG"
+  PATH="$MUC_TEST/bin:$PATH" \
+    PHP_BIN="$MUC_TEST/bin/mock_php83" \
+    MOODLE_PATH="$MUC_TEST/moodle" \
+    MOODLE_DATAROOT_PATH="$MUC_TEST/single_data" \
+    REDIS_SESSION_IP_AND_PORT="10.0.0.20:6379" \
+    REDIS_APP_IP_AND_PORT="10.0.0.20:6379" \
+    moodle_configure_redis_muc >/dev/null
+
+  if [ -s "$PHP_MUC_LOG" ]; then
+    echo "FAIL: standalone single-node Redis should use Moosh path, not cluster PHP path." >&2
+    exit 1
+  fi
+  grep -q 'cache-add-redis-store .* Session 10.0.0.20:6379' "$MOOSH_MUC_LOG"
+  grep -q 'cache-add-redis-store .* Application 10.0.0.20:6379' "$MOOSH_MUC_LOG"
+  grep -q 'cache-edit-mappings --application Application --session Session' "$MOOSH_MUC_LOG"
+)
+echo "PASS: All read-replica, rootless config migration, rootless cron worker, PVC migration Job, and Redis Cluster MUC edge cases verified."
 
 echo "=== [4b/6] Unit-testing declarative MOODLE_AUTOUPGRADE reconciliation & double-checked locking ==="
 (
@@ -892,6 +961,14 @@ test -x 0-infra/terraform/scripts/preflight-shared-vpc.sh
 test -x 0-infra/terraform/scripts/teardown.sh
 grep -q 'deletion_policy = "ABANDON"' 0-infra/terraform/modules/network/main.tf
 grep -q 'disable_on_destroy         = false' 0-infra/terraform/main.tf
+# Reusable k6 + Cloud Run Jobs load-testing suite guardrails
+test -f tests/load/README.md
+test -f tests/load/Dockerfile
+test -f tests/load/seed_loadtest.php
+test -f tests/load/moodle-loadtest.js
+test -x tests/load/entrypoint.sh
+test -x tests/load/run_load_step.sh
+test -x tests/load/aggregate_k6.py
 # Usage attribution guardrails (non-PII label with a one-line opt-out)
 grep -qF 'ENABLE_SOLUTION_ATTRIBUTION="${ENABLE_SOLUTION_ATTRIBUTION:-true}"' 0-infra/envs.sh
 grep -qF 'SOLUTION_ATTRIBUTION_SLUG="${SOLUTION_ATTRIBUTION_SLUG:-moodle-on-gcp}"' 0-infra/envs.sh

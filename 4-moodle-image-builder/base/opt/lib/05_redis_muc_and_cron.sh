@@ -25,14 +25,112 @@ moodle_configure_cron() {
   echo "Rootless in-pod Moodle cron worker enabled (interval=${MOODLE_CRON_INTERVAL:-60}s, managed by /opt/moodle-cron-loop.sh)."
 }
 
+moodle_configure_redis_muc_cluster() {
+  # Moodle's cachestore_redis requires clustermode=true and newline-separated
+  # server entries for Redis Cluster / Valkey Cluster, which moosh's
+  # cache-add-redis-store does not pass. Configure the MUC stores natively via
+  # core_cache\config_writer and map MODE_SESSION exclusively to Redis so
+  # $CFG->enable_read_only_sessions = true works without falling back to the
+  # default PHP session store.
+  "${PHP_BIN:-php83}" -r '
+    define("CLI_SCRIPT", true);
+    $moodlepath = getenv("MOODLE_PATH") ?: "/moodleroot-instance1/moodle";
+    require($moodlepath . "/config.php");
+    require_once($CFG->dirroot . "/cache/stores/redis/lib.php");
+
+    $writer = \core_cache\config_writer::instance();
+    $existing = $writer->get_all_stores();
+    $appraw = getenv("REDIS_APP_IP_AND_PORT") ?: "";
+    $sessraw = getenv("REDIS_SESSION_IP_AND_PORT") ?: "";
+
+    $stores = [
+        "Session" => [
+            "raw" => $sessraw,
+            "auth" => getenv("REDIS_SESSION_AUTH_STRING") ?: "",
+            "prefix" => "store_session_1_",
+        ],
+        "Application" => [
+            "raw" => $appraw,
+            "auth" => getenv("REDIS_APP_AUTH_STRING") ?: "",
+            "prefix" => "store_app_1_",
+        ],
+    ];
+
+    $configured = [];
+    foreach ($stores as $name => $spec) {
+        if ($spec["raw"] === "") {
+            continue;
+        }
+        if (isset($existing[$name])) {
+            $writer->delete_store_instance($name);
+        }
+        $iscluster = (strpos($spec["raw"], ",") !== false);
+        $cfg = [
+            "server" => str_replace(",", "\n", $spec["raw"]),
+            "prefix" => $spec["prefix"],
+            "password" => $spec["auth"],
+            "serializer" => defined("Redis::SERIALIZER_IGBINARY") ? \Redis::SERIALIZER_IGBINARY : \Redis::SERIALIZER_PHP,
+            "compressor" => defined("Redis::COMPRESSION_ZSTD") ? \cachestore_redis::COMPRESSOR_PHP_ZSTD : \cachestore_redis::COMPRESSOR_NONE,
+            "clustermode" => $iscluster,
+            "encryption" => false,
+            "cafile" => "",
+            "connectiontimeout" => 3,
+            "readtimeout" => 3,
+        ];
+        $writer->add_store_instance($name, "redis", $cfg);
+        $configured[$name] = true;
+        echo "Configured native MUC Redis store {$name} (clustermode=" . ($iscluster ? "true" : "false") . ")\n";
+    }
+
+    $mappings = [
+        \core_cache\store::MODE_APPLICATION => isset($configured["Application"]) ? ["Application"] : ["default_application"],
+        \core_cache\store::MODE_SESSION => isset($configured["Session"]) ? ["Session"] : ["default_session"],
+        \core_cache\store::MODE_REQUEST => ["default_request"],
+    ];
+    $writer->set_mode_mappings($mappings);
+    purge_all_caches();
+  '
+}
+
 moodle_configure_redis_muc() {
   cache_adjusted=""
+  sess_marker="$MOODLE_DATAROOT_PATH/moosh/.redis-session-mapping-done"
+  app_marker="$MOODLE_DATAROOT_PATH/moosh/.redis-app-mapping-done"
 
-  # Redis Session cache store mapping via Moosh
-  filename="$MOODLE_DATAROOT_PATH/moosh/.redis-session-mapping-done"
-  if [ ! -f "$filename" ] && [ -n "$REDIS_SESSION_IP_AND_PORT" ]; then
+  # Detect Redis Cluster / Valkey Cluster mode (comma-separated endpoints)
+  is_cluster="false"
+  case "${REDIS_SESSION_IP_AND_PORT:-},${REDIS_APP_IP_AND_PORT:-}" in
+    *,*,*) is_cluster="true" ;;
+  esac
+  if [ "$is_cluster" = "false" ]; then
+    case "${REDIS_SESSION_IP_AND_PORT:-}" in
+      *,*) is_cluster="true" ;;
+    esac
+    case "${REDIS_APP_IP_AND_PORT:-}" in
+      *,*) is_cluster="true" ;;
+    esac
+  fi
+
+  if [ "$is_cluster" = "true" ]; then
+    if { [ ! -f "$sess_marker" ] && [ -n "${REDIS_SESSION_IP_AND_PORT:-}" ]; } || \
+       { [ ! -f "$app_marker" ] && [ -n "${REDIS_APP_IP_AND_PORT:-}" ]; }; then
+      echo "Configuring Moodle MUC Redis/Valkey Cluster stores natively via core_cache\\config_writer ..."
+      if moodle_configure_redis_muc_cluster; then
+        [ -n "${REDIS_SESSION_IP_AND_PORT:-}" ] && touch "$sess_marker"
+        [ -n "${REDIS_APP_IP_AND_PORT:-}" ] && touch "$app_marker"
+        echo "Done configuring native MUC Redis/Valkey Cluster stores ..."
+      else
+        echo "ERROR: Failed to configure native MUC Redis/Valkey Cluster stores." >&2
+        return 1
+      fi
+    fi
+    return 0
+  fi
+
+  # Single-node Redis Session cache store mapping via Moosh
+  if [ ! -f "$sess_marker" ] && [ -n "${REDIS_SESSION_IP_AND_PORT:-}" ]; then
     echo "Adding cache redis-store for Session Cache via Moosh ..."
-    if [ -n "$REDIS_SESSION_AUTH_STRING" ]; then
+    if [ -n "${REDIS_SESSION_AUTH_STRING:-}" ]; then
       moosh --moodle-path="$MOODLE_PATH" cache-add-redis-store \
         --password "$REDIS_SESSION_AUTH_STRING" \
         --key-prefix "store_session_1_" \
@@ -46,15 +144,14 @@ moodle_configure_redis_muc() {
     fi
 
     cache_adjusted="true"
-    touch "$filename"
+    touch "$sess_marker"
     echo "Done adding cache redis-store for Session Cache via Moosh ..."
   fi
 
-  # Redis Application cache store mapping via Moosh
-  filename="$MOODLE_DATAROOT_PATH/moosh/.redis-app-mapping-done"
-  if [ ! -f "$filename" ] && [ -n "$REDIS_APP_IP_AND_PORT" ]; then
+  # Single-node Redis Application cache store mapping via Moosh
+  if [ ! -f "$app_marker" ] && [ -n "${REDIS_APP_IP_AND_PORT:-}" ]; then
     echo "Adding cache redis-store for Application Cache via Moosh ..."
-    if [ -n "$REDIS_APP_AUTH_STRING" ]; then
+    if [ -n "${REDIS_APP_AUTH_STRING:-}" ]; then
       moosh --moodle-path="$MOODLE_PATH" cache-add-redis-store \
         --password "$REDIS_APP_AUTH_STRING" \
         --key-prefix "store_app_1_" \
@@ -68,7 +165,7 @@ moodle_configure_redis_muc() {
     fi
 
     cache_adjusted="true"
-    touch "$filename"
+    touch "$app_marker"
     echo "Done adding cache redis-store for Application Cache via Moosh ..."
   fi
 

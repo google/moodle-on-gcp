@@ -50,7 +50,7 @@ All Kubernetes manifests are consolidated under [`k8s/`](../k8s/README.md) using
 
 ### `moodle-configmap.yaml` Environment Variables Reference
 
-  - `MOODLE_URL`: The Moodle archive URL, **which deploys the 5.2.5 version by default**.
+  - `MOODLE_URL`: The Moodle archive URL, **which deploys the 5.2.6 version by default**.
   - `MOODLE_SHA256`: Optional SHA-256 checksum for verifying the downloaded Moodle archive before extraction.
   - `MOODLE_AUTOUPGRADE`: Declarative core auto-upgrade toggle (**defaults to `'false'`** to avoid unexpected plugin conflicts). When set to `'true'`, updating `MOODLE_URL` (and `MOODLE_SHA256`) in `moodle-configmap` causes a single leader pod to download, stage, preserve `config.php` and non-core plugins, atomically swap the Moodle tree, run `admin/cli/upgrade.php`, and record the reconciled state in `moodledata/.moodle-version-state` without entering a boot loop.
   - `MOOSH_URL`: The Moosh archive URL (**deploys `1.51+`**).
@@ -72,3 +72,4 @@ All Kubernetes manifests are consolidated under [`k8s/`](../k8s/README.md) using
 
 * [`verify-scripts-and-configs.sh`](../tests/verify-scripts-and-configs.sh): Validates shell syntax, YAML schemas, Kustomize overlay rendering (`kubectl kustomize`), security/performance invariants, declarative `MOODLE_AUTOUPGRADE` reconciliation, and mocked-CLI script behavior.
 * [`smoke-test-container-image.sh`](../tests/smoke-test-container-image.sh): Builds `Dockerfile.nginx` locally with Docker/Podman and verifies PHP extensions, GNU libiconv `//TRANSLIT`, `nginx -t`, and `php-fpm83 -t`.
+* [`load/`](../tests/load/README.md): Reusable distributed load-testing suite (`seed_loadtest.php`, `moodle-loadtest.js`, Cloud Run Jobs `Dockerfile` + `entrypoint.sh`, `run_load_step.sh`, and `aggregate_k6.py`) exercising realistic read/write Moodle personas (course browsing, Cloud CDN assets, poll votes, forum replies, activity completion, and 5-question quizzes).
