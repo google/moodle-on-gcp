@@ -21,3 +21,8 @@ override.tf.json
 *_override.tf
 *_override.tf.json
 .terraform.lock.hcl
+
+# ignore local load-test manifests and raw k6 result dumps
+tests/load/load-manifest.json
+load-results/
+
