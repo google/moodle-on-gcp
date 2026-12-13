@@ -22,12 +22,19 @@ export REGION="<YOUR-PREFERED-REGION>"
 export ZONE="$REGION-a"
 export REPLICA_ZONE="$REGION-b" # Secondary zone in $REGION used for Regional Replicated Persistent Disks
 
+# Network topology: "standalone" (creates VPC/subnet/NAT/PSA/SCP) or "shared_vpc" (uses pre-provisioned Host Project VPC)
+export NETWORK_MODE="${NETWORK_MODE:-standalone}"
+export SHARED_VPC_HOST_PROJECT="${SHARED_VPC_HOST_PROJECT:-}"
+
 export VPC_NAME="<YOUR-VPC-NAME>"
 export SUBNET_NAME="<YOUR-SUBNET-NAME>"
 export SUBNET_RANGE="10.10.0.0/24"
+export GLOBAL_STATIC_IP_NAME="${GLOBAL_STATIC_IP_NAME:-moodle-ingress-ip}"
 
 # gke specific variables
 export NODE_SA_EMAIL="$PROJECT_NUMBER-compute@developer.gserviceaccount.com"
+export GKE_POD_RANGE_NAME="${GKE_POD_RANGE_NAME:-pod-range-gke-1}"
+export GKE_SVC_RANGE_NAME="${GKE_SVC_RANGE_NAME:-svc-range-gke-1}"
 export GKE_POD_RANGE="10.168.0.0/14"
 export GKE_SVC_RANGE="10.172.0.0/19"
 export GKE_MASTER_IPV4_RANGE="10.10.1.0/28"
@@ -38,9 +45,15 @@ export CLOUD_BUILD_SA_EMAIL="$PROJECT_NUMBER@cloudbuild.gserviceaccount.com"
 # if you have VMs in a different subnet, make sure to include it here, separated by comma (,)
 export MASTER_AUTHORIZED_NETWORKS="10.11.0.6/32"
 
-# peering ranges for managed services, such as cloud sql and filestore
+# peering ranges for managed services, such as cloud sql and filestore (standalone mode)
+export MYSQL_PEERING_RANGE_NAME="${MYSQL_PEERING_RANGE_NAME:-moodle-managed-range-mysql}"
+export FILESTORE_PEERING_RANGE_NAME="${FILESTORE_PEERING_RANGE_NAME:-moodle-managed-range-filestore}"
 export MOODLE_MYSQL_MANAGED_PEERING_RANGE="10.9.0.0"
 export MOODLE_FILESTORE_MANAGED_PEERING_RANGE="10.12.0.0"
+
+# Dedicated PSC subnetwork for Memorystore for Valkey Cluster / Redis Cluster (standalone mode)
+export PSC_SUBNET_NAME="${PSC_SUBNET_NAME:-}"
+export PSC_SUBNET_RANGE="${PSC_SUBNET_RANGE:-10.14.0.0/24}"
 
 # NAT config
 export NAT_CONFIG="<YOUR-NAT-CONFIG-NAME>"
@@ -70,7 +83,12 @@ export REDIS_NAME="<YOUR-REDIS-CACHE-NAME>"
 export REDIS_CLUSTER_NAME="${REDIS_CLUSTER_NAME:-<YOUR-REDIS-CLUSTER-NAME>}"
 export REDIS_CLUSTER_SHARD_COUNT="${REDIS_CLUSTER_SHARD_COUNT:-3}"
 export REDIS_CLUSTER_REPLICA_COUNT="${REDIS_CLUSTER_REPLICA_COUNT:-1}"
-export REDIS_CLUSTER_NODE_TYPE="${REDIS_CLUSTER_NODE_TYPE:-REDIS_STANDARD_SMALL}"
+export REDIS_CLUSTER_NODE_TYPE="${REDIS_CLUSTER_NODE_TYPE:-redis-standard-small}"
+export VALKEY_CLUSTER_NAME="${VALKEY_CLUSTER_NAME:-<YOUR-VALKEY-CLUSTER-NAME>}"
+export VALKEY_ENGINE_VERSION="${VALKEY_ENGINE_VERSION:-VALKEY_8_0}"
+export VALKEY_SHARD_COUNT="${VALKEY_SHARD_COUNT:-3}"
+export VALKEY_REPLICA_COUNT="${VALKEY_REPLICA_COUNT:-1}"
+export VALKEY_NODE_TYPE="${VALKEY_NODE_TYPE:-standard-small}"
 
 # ==============================================================================
 # Storage Modality, Selective Adoption & Configurable Sizes
@@ -85,10 +103,20 @@ export STORAGE_TYPE="${STORAGE_TYPE:-filestore}"
 # Selective infrastructure toggles (set to "false" to skip provisioning specific services)
 export CREATE_CLOUD_SQL="${CREATE_CLOUD_SQL:-true}"
 export CREATE_REDIS="${CREATE_REDIS:-true}"
-# Set CREATE_REDIS_CLUSTER="true" (and CREATE_REDIS="false") for large-scale deployments using
-# Google Cloud Memorystore for Redis Cluster (MRC) with Moodle 5.2+ RedisCluster (Issue #23 / MDL-59196).
+# Set CREATE_VALKEY_CLUSTER="true" (and CREATE_REDIS="false") for Memorystore for Valkey Cluster (VALKEY_8_0),
+# or CREATE_REDIS_CLUSTER="true" for Memorystore for Redis Cluster (both compatible with Moodle 5.2+ RedisCluster).
+export CREATE_VALKEY_CLUSTER="${CREATE_VALKEY_CLUSTER:-false}"
 export CREATE_REDIS_CLUSTER="${CREATE_REDIS_CLUSTER:-false}"
 export CREATE_JUMPBOX="${CREATE_JUMPBOX:-true}"
+
+# ==============================================================================
+# Usage attribution
+# ==============================================================================
+# Resources created by infra-creation.sh (and Redis recreated by infra-resume.sh) are labeled
+# goog-packaged-solution=$SOLUTION_ATTRIBUTION_SLUG so Google can measure adoption of this
+# solution. The label carries no personal or customer data. Set to "false" to opt out.
+export ENABLE_SOLUTION_ATTRIBUTION="${ENABLE_SOLUTION_ATTRIBUTION:-true}"
+export SOLUTION_ATTRIBUTION_SLUG="${SOLUTION_ATTRIBUTION_SLUG:-moodle-on-gcp}"
 
 if [ "$STORAGE_TYPE" = "filestore" ]; then
   export CREATE_FILESTORE="${CREATE_FILESTORE:-true}"

@@ -19,6 +19,13 @@ locals {
   primary_zone = coalesce(var.zone, "${var.region}-a")
   replica_zone = coalesce(var.replica_zone, "${var.region}-b")
 
+  # Non-PII usage attribution label (opt out with enable_solution_attribution = false).
+  attribution_labels = var.enable_solution_attribution ? {
+    "goog-packaged-solution" = var.solution_attribution_slug
+  } : {}
+
+  common_labels = merge(var.labels, local.attribution_labels)
+
   needs_psa = (
     var.database_config.enabled ||
     var.storage_config.type == "filestore" ||
@@ -26,7 +33,7 @@ locals {
   )
 
   needs_filestore_psa = var.storage_config.type == "filestore"
-  needs_redis_cluster = var.redis_config.mode == "cluster"
+  needs_redis_cluster = contains(["cluster", "valkey_cluster"], var.redis_config.mode)
 
   required_apis = var.enable_apis ? toset(distinct(concat(
     [
@@ -39,7 +46,8 @@ locals {
       "servicenetworking.googleapis.com",
     ],
     var.database_config.enabled ? ["sqladmin.googleapis.com"] : [],
-    var.redis_config.mode != "none" ? ["redis.googleapis.com"] : [],
+    contains(["instance", "cluster"], var.redis_config.mode) ? ["redis.googleapis.com"] : [],
+    var.redis_config.mode == "valkey_cluster" ? ["memorystore.googleapis.com", "serviceconsumermanagement.googleapis.com"] : [],
     local.needs_redis_cluster ? ["networkconnectivity.googleapis.com"] : [],
     var.storage_config.type == "filestore" ? ["file.googleapis.com"] : [],
     var.platform_config.create_artifact_registry ? ["artifactregistry.googleapis.com"] : [],
@@ -79,7 +87,7 @@ module "gke" {
   project_id              = var.project_id
   region                  = var.region
   prefix                  = var.prefix
-  labels                  = var.labels
+  labels                  = local.common_labels
   network_id              = module.network.network_id
   subnetwork_id           = module.network.gke_subnet_id
   gke_pods_range_name     = module.network.gke_pods_range_name
@@ -99,7 +107,7 @@ module "database" {
   region            = var.region
   zone              = local.primary_zone
   prefix            = var.prefix
-  labels            = var.labels
+  labels            = local.common_labels
   network_id        = module.network.network_id
   psa_connection_id = module.network.psa_connection_id
   database_config   = var.database_config
@@ -116,7 +124,7 @@ module "redis" {
   project_id                  = var.project_id
   region                      = var.region
   prefix                      = var.prefix
-  labels                      = var.labels
+  labels                      = local.common_labels
   network_mode                = var.network_mode
   network_id                  = module.network.network_id
   psa_connection_id           = module.network.psa_connection_id
@@ -137,7 +145,7 @@ module "storage" {
   zone                        = local.primary_zone
   replica_zone                = local.replica_zone
   prefix                      = var.prefix
-  labels                      = var.labels
+  labels                      = local.common_labels
   network_id                  = module.network.network_id
   psa_connection_id           = module.network.psa_connection_id
   filestore_reserved_ip_range = module.network.filestore_reserved_ip_range
@@ -157,7 +165,7 @@ module "platform" {
   region          = var.region
   zone            = local.primary_zone
   prefix          = var.prefix
-  labels          = var.labels
+  labels          = local.common_labels
   subnetwork_id   = module.network.gke_subnet_id
   platform_config = var.platform_config
 

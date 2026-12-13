@@ -6,6 +6,8 @@ Modern Moodle's infrastructure can be provisioned using either:
 - **Modular Terraform (CFF pattern, Recommended for repeatable IaC & Shared VPC):** see [0-infra/terraform/README.md](../0-infra/terraform/README.md) (supports Standalone VPC and pre-provisioned Shared VPC, plus safe teardown via `0-infra/terraform/scripts/teardown.sh`).
 - **Sequential `gcloud` CLI scripts:** documented below using [0-infra/infra-creation.sh](../0-infra/infra-creation.sh) and [0-infra/infra-destroy.sh](../0-infra/infra-destroy.sh).
 
+Both paths label the resources they create with `goog-packaged-solution=moodle-on-gcp` for usage attribution; the label carries no personal or customer data. Opt out with `ENABLE_SOLUTION_ATTRIBUTION="false"` in `envs.sh` or `enable_solution_attribution = false` in Terraform.
+
 For the `gcloud` path, we highlighted the process of getting it set up in a working machine in the [pre-requisites](pre-requisites.md) document.
 
 Also, before getting started, make sure the file "envs.sh" is properly filled up as it will be referenced in the process of creating the infrastructure. If you're not sure about the role of this file, [this document](file-env-sh.md) can help.

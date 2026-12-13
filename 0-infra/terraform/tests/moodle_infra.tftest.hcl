@@ -424,6 +424,201 @@ run "network_module_shared_vpc_fails_when_secondary_range_missing" {
 }
 
 # ==============================================================================
+# Usage Attribution Label Tests
+# ==============================================================================
+
+run "usage_attribution_label_enabled_by_default" {
+  command = plan
+
+  override_data {
+    target = data.google_project.current
+    values = {
+      number = "123456789012"
+    }
+  }
+
+  variables {
+    project_id = "moodle-test-project"
+    region     = "us-central1"
+  }
+
+  assert {
+    condition     = output.resource_labels["goog-packaged-solution"] == "moodle-on-gcp"
+    error_message = "Expected goog-packaged-solution = moodle-on-gcp on all resources by default."
+  }
+
+  assert {
+    condition     = output.resource_labels["workload"] == "moodle" && output.resource_labels["managed-by"] == "terraform"
+    error_message = "Expected the default workload and managed-by labels to be preserved alongside the attribution label."
+  }
+}
+
+run "usage_attribution_opt_out_removes_label" {
+  command = plan
+
+  override_data {
+    target = data.google_project.current
+    values = {
+      number = "123456789012"
+    }
+  }
+
+  variables {
+    project_id                  = "moodle-test-project"
+    region                      = "us-central1"
+    enable_solution_attribution = false
+  }
+
+  assert {
+    condition     = !contains(keys(output.resource_labels), "goog-packaged-solution")
+    error_message = "enable_solution_attribution = false must remove the goog-packaged-solution label."
+  }
+
+  assert {
+    condition     = output.resource_labels["workload"] == "moodle"
+    error_message = "Opting out of attribution must keep the remaining labels."
+  }
+}
+
+run "standalone_autopilot_valkey_cluster_regional_pd" {
+  command = plan
+
+  override_data {
+    target = data.google_project.current
+    values = {
+      number = "123456789012"
+    }
+  }
+
+  variables {
+    project_id   = "moodle-test-project"
+    region       = "us-central1"
+    prefix       = "moodle-valkey"
+    network_mode = "standalone"
+
+    gke_config = {
+      mode                = "autopilot"
+      deletion_protection = false
+    }
+
+    redis_config = {
+      mode                  = "valkey_cluster"
+      cluster_shard_count   = 3
+      cluster_replica_count = 1
+      valkey_engine_version = "VALKEY_8_0"
+      valkey_node_type      = "STANDARD_SMALL"
+    }
+
+    storage_config = {
+      type            = "regional-pd"
+      pd_disk_type    = "pd-balanced"
+      pd_disk_size_gb = 200
+    }
+  }
+
+  assert {
+    condition     = output.redis_mode == "valkey_cluster"
+    error_message = "Expected Memorystore for Valkey Cluster mode."
+  }
+
+  assert {
+    condition     = output.storage_type == "regional-pd" && output.regional_pd_name == "moodle-valkey-regional-pd"
+    error_message = "Expected Regional PD storage alongside Valkey Cluster."
+  }
+
+  assert {
+    condition     = output.resource_labels["goog-packaged-solution"] == "moodle-on-gcp"
+    error_message = "Expected usage attribution label on Valkey Cluster deployment."
+  }
+}
+
+run "redis_module_valkey_cluster_standalone_vs_shared_vpc" {
+  command = plan
+
+  module {
+    source = "./modules/redis"
+  }
+
+  variables {
+    project_id                  = "moodle-service-project"
+    region                      = "us-central1"
+    prefix                      = "moodle-valkey"
+    labels                      = { "goog-packaged-solution" = "moodle-on-gcp", workload = "moodle" }
+    network_mode                = "shared_vpc"
+    network_id                  = "projects/netops-host-project/global/networks/shared-vpc"
+    psa_connection_id           = ""
+    redis_cluster_psc_subnet_id = ""
+
+    redis_config = {
+      mode                  = "valkey_cluster"
+      cluster_shard_count   = 3
+      cluster_replica_count = 1
+      valkey_engine_version = "VALKEY_8_0"
+      valkey_node_type      = "STANDARD_SMALL"
+    }
+  }
+
+  assert {
+    condition     = length(google_memorystore_instance.valkey_cluster) == 1 && google_memorystore_instance.valkey_cluster[0].mode == "CLUSTER" && google_memorystore_instance.valkey_cluster[0].engine_version == "VALKEY_8_0"
+    error_message = "Expected Valkey 8.0 Cluster instance to be planned."
+  }
+
+  assert {
+    condition     = google_memorystore_instance.valkey_cluster[0].labels["goog-packaged-solution"] == "moodle-on-gcp"
+    error_message = "Expected goog-packaged-solution label on google_memorystore_instance.valkey_cluster."
+  }
+
+  assert {
+    condition     = length(google_network_connectivity_service_connection_policy.valkey_cluster) == 0
+    error_message = "Shared VPC mode must not create a Service Connection Policy inside the Service Project."
+  }
+}
+
+run "redis_module_valkey_cluster_standalone_creates_scp" {
+  command = plan
+
+  module {
+    source = "./modules/redis"
+  }
+
+  variables {
+    project_id                  = "moodle-standalone-project"
+    region                      = "us-central1"
+    prefix                      = "moodle-valkey"
+    labels                      = { "goog-packaged-solution" = "moodle-on-gcp", workload = "moodle" }
+    network_mode                = "standalone"
+    network_id                  = "projects/moodle-standalone-project/global/networks/moodle-vpc"
+    psa_connection_id           = ""
+    redis_cluster_psc_subnet_id = "projects/moodle-standalone-project/regions/us-central1/subnetworks/moodle-psc"
+
+    redis_config = {
+      mode                  = "valkey_cluster"
+      cluster_shard_count   = 3
+      cluster_replica_count = 1
+    }
+  }
+
+  assert {
+    condition     = length(google_network_connectivity_service_connection_policy.valkey_cluster) == 1 && google_network_connectivity_service_connection_policy.valkey_cluster[0].service_class == "gcp-memorystore"
+    error_message = "Standalone mode must create a gcp-memorystore Service Connection Policy for Valkey Cluster."
+  }
+}
+
+run "rejects_invalid_solution_attribution_slug" {
+  command = plan
+
+  variables {
+    project_id                = "moodle-test-project"
+    region                    = "us-central1"
+    solution_attribution_slug = "Moodle On GCP"
+  }
+
+  expect_failures = [
+    var.solution_attribution_slug,
+  ]
+}
+
+# ==============================================================================
 # Variable Validation Negative Tests
 # ==============================================================================
 

@@ -78,11 +78,14 @@ php -d max_input_vars=10000 $MOODLE_PATH/admin/cli/cfg.php --name="session_redis
 php -d max_input_vars=10000 $MOODLE_PATH/admin/cli/cfg.php --name="session_redis_compressor" --set='gzip'
 ```
 
-## 4. Large-Scale Deployments: Memorystore for Redis Cluster (MRC)
+## 4. Large-Scale Deployments: Memorystore for Valkey Cluster or Redis Cluster
 
-For large-scale Moodle 5.2+ deployments (see [Issue #23](https://github.com/google/moodle-on-gcp/issues/23) and [MDL-59196](https://tracker.moodle.org/browse/MDL-59196)), you can provision **Google Cloud Memorystore for Redis Cluster** instead of a single standalone instance by setting `CREATE_REDIS=false` and `CREATE_REDIS_CLUSTER=true` in `0-infra/envs.sh`.
+For large-scale Moodle 5.2+ deployments (see [Issue #23](https://github.com/google/moodle-on-gcp/issues/23) and [MDL-59196](https://tracker.moodle.org/browse/MDL-59196)), you can provision **Google Cloud Memorystore for Valkey Cluster** (`VALKEY_8_0`, recommended) or **Memorystore for Redis Cluster** instead of a single standalone instance:
 
-Because Moodle's native `\core\session\redis` and `cachestore_redis` classes activate `RedisCluster` mode when `$CFG->session_redis_host` (or the cache store server field) contains multiple comma-separated `host:port` entries, and Memorystore for Redis Cluster exposes a single Discovery Endpoint (`<DISCOVERY-IP>:6379`), repeat the discovery endpoint twice separated by a comma so `phpredis` initializes `RedisCluster`:
+- **Terraform (`0-infra/terraform/`)**: set `redis_config.mode = "valkey_cluster"` (or `"cluster"` for Redis Cluster).
+- **`gcloud` scripts (`0-infra/envs.sh`)**: set `CREATE_REDIS=false` and `CREATE_VALKEY_CLUSTER=true` (or `CREATE_REDIS_CLUSTER=true`).
+
+Because Moodle's native `\core\session\redis` and `cachestore_redis` classes activate `RedisCluster` mode when `$CFG->session_redis_host` (or the cache store server field) contains multiple comma-separated `host:port` entries, and Memorystore Cluster exposes a single Discovery Endpoint (`<DISCOVERY-IP>:6379`), repeat the discovery endpoint twice separated by a comma so `phpredis` initializes `RedisCluster`. Leave `REDIS_LOCK_HOST_AND_PORT` empty so Moodle uses database locking instead of single-node `local_redislock`:
 
 ```php
 $CFG->session_handler_class = '\core\session\redis';

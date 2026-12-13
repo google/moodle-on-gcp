@@ -9,7 +9,7 @@ This directory provides a declarative, modular Terraform implementation followin
   - `shared_vpc`: consumes a pre-provisioned Shared VPC and subnet from a Host Project via read-only data sources with `postcondition` validation on GKE secondary ranges. Zero Host Project mutations are made by default (`manage_shared_vpc_iam = false`), preserving strict NetOps/AppOps separation.
 - **Compute**: Private GKE **Autopilot** (recommended default) or **Standard** (Dataplane V2, Workload Identity, Filestore & PD CSI drivers) with a dedicated least-privilege node Service Account.
 - **Database**: Private Cloud SQL for **MySQL 8.4** (default) or **PostgreSQL 16**, optional Regional HA and Read Replica, `ENCRYPTED_ONLY` SSL mode, and auto-generated credentials stored in **Secret Manager**.
-- **Caching & Locking**: Memorystore for **Redis** (`REDIS_7_2`, AUTH stored in Secret Manager), Memorystore for **Redis Cluster** (PSC auto-connection), or `none`.
+- **Caching & Locking**: Memorystore for **Valkey Cluster** (`valkey_cluster`, `VALKEY_8_0`, PSC auto-connection), Memorystore for **Redis Cluster** (`cluster`), Memorystore for **Redis** (`instance`, `REDIS_7_2`, AUTH stored in Secret Manager), or `none`.
 - **Storage**: Cloud **Filestore** (zonal/regional RWX NFS), **Regional Replicated Persistent Disk** (`pd-balanced` / `pd-ssd` / `hyperdisk-balanced-high-availability`), or `none`.
 - **Safe Teardown**: `scripts/teardown.sh` protects Shared VPC Host Projects, checks `deletion_protection` flags before destroying, and optionally cleans up Kubernetes Ingress/PVC resources (`--delete-k8s-workloads`) before `terraform destroy`.
 
@@ -21,7 +21,7 @@ This directory provides a declarative, modular Terraform implementation followin
 | `modules/network/` | Standalone VPC/NAT/PSA/IAP firewall **or** pre-provisioned Shared VPC lookups + optional Host Project IAM. |
 | `modules/gke/` | Private GKE Autopilot or Standard cluster + dedicated node Service Account. |
 | `modules/database/` | Cloud SQL MySQL 8.4 / PostgreSQL 16, optional Read Replica, and Secret Manager password storage. |
-| `modules/redis/` | Memorystore Redis instance (with Secret Manager AUTH) or Memorystore Redis Cluster (+ PSC Service Connection Policy). |
+| `modules/redis/` | Memorystore for Valkey Cluster (`google_memorystore_instance` + `gcp-memorystore` SCP), Memorystore for Redis Cluster (`gcp-memorystore-redis` SCP), or Memorystore Redis instance (with Secret Manager AUTH). |
 | `modules/storage/` | Cloud Filestore NFS or Regional Replicated Persistent Disk (`google_compute_region_disk`). |
 | `modules/platform/` | Artifact Registry Docker repository, Global Static IP (`moodle-ingress-ip`), and optional IAP-only Jumpbox VM. |
 
@@ -88,6 +88,10 @@ Use `scripts/teardown.sh` to safely remove Terraform-managed Moodle resources:
 > **Shared VPC Guarantee:** When `network_mode = "shared_vpc"`, `scripts/teardown.sh` verifies that zero Host Project VPC or subnetwork resources exist in state before calling `terraform destroy`.
 >
 > **Production Deletion Protection:** If `deletion_protection = true` is set in your `.tfvars` (as in `standalone-production-ha.tfvars.example`), flip it to `false` and run `terraform -chdir=0-infra/terraform apply` before running `teardown.sh`.
+
+## Usage Attribution
+
+Every label-capable resource receives `goog-packaged-solution = "moodle-on-gcp"`, both through the module `labels` and the provider `default_labels`, so Google can measure adoption of this solution. The label carries no personal or customer data. Set `enable_solution_attribution = false` to opt out; the effective labels are exposed in the `resource_labels` output.
 
 ## Offline Validation & Testing
 

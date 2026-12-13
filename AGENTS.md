@@ -46,6 +46,9 @@ Every automated agent **MUST** enforce these rules derived from the 110 inline r
    - Never combine unrelated infrastructure, runtime, and documentation changes into a single monolithic PR. Target `main` directly (`delete_branch_on_merge` is enabled on this repository).
 10. **Never Delete `.jules/sentinel.md` Entries**:
     - Treat `.jules/sentinel.md` as read-only historical record; never delete prior entries.
+11. **Preserve the Usage Attribution Label and Its Opt-Out**:
+    - Keep `goog-packaged-solution=moodle-on-gcp` on every label-capable resource created by `0-infra/terraform/` (module `labels` + provider `default_labels`) and `0-infra/*.sh` (`--labels`, address `--update-labels`, and the Cloud SQL Admin API patch), together with the one-line opt-out (`enable_solution_attribution` / `ENABLE_SOLUTION_ATTRIBUTION`).
+    - The label must stay free of personal or customer data, and repository files must not reference internal systems.
 
 ---
 

@@ -192,6 +192,7 @@ resource "google_container_node_pool" "standard_primary" {
     service_account = google_service_account.gke_nodes.email
     oauth_scopes    = ["https://www.googleapis.com/auth/cloud-platform"]
     labels          = var.labels
+    resource_labels = var.labels
 
     shielded_instance_config {
       enable_secure_boot          = true
