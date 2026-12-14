@@ -1,0 +1,50 @@
+# Copyright 2026 Google LLC
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+---
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+resources:
+- storageclass-regional-pd.yaml
+- pv-regional-pd.yaml
+- pvc-regional-pd.yaml
+- nfs-ganesha-rbac.yaml
+- nfs-ganesha-server.yaml
+
+# Point Moodle web and optional upload pods to the dynamically provisioned RWX
+# NFS-Ganesha PVC (preserving multi-pod replicas and HPA without Cloud Filestore)
+# and grant extra cold-boot startupProbe headroom (30m) for initial NFSv4 extraction
+# and Composer install (steady-state pods still pass on the first 5s check).
+patches:
+- target:
+    group: apps
+    version: v1
+    kind: Deployment
+    name: ^moodle-deployment(-uploads)?$
+  patch: |-
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: ignored
+    spec:
+      progressDeadlineSeconds: 1800
+      template:
+        spec:
+          containers:
+          - name: moodle
+            startupProbe:
+              failureThreshold: 360
+          volumes:
+          - name: moodleroot-vol
+            persistentVolumeClaim:
+              claimName: pvc-nfs-ganesha

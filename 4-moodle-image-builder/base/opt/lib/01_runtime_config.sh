@@ -93,6 +93,11 @@ moodle_migrate_rootless_configs() {
       -e 's|^[[:space:]]*listen\.owner = www|; listen.owner = www|g' \
       -e 's|^[[:space:]]*listen\.group = www|; listen.group = www|g' \
       "$php_pool_conf"
+    for fpm_env in DB_PROXY_READ_HOST DB_PROXY_READ_PORT DB_READ_REPLICA_HOST DB_READ_REPLICA_PORT DB_READ_REPLICA_USER DB_READ_REPLICA_PASSWORD; do
+      if ! grep -q "^env\[${fpm_env}\]" "$php_pool_conf"; then
+        printf 'env[%s] = $%s\n' "$fpm_env" "$fpm_env" >> "$php_pool_conf"
+      fi
+    done
   fi
 }
 

@@ -60,4 +60,20 @@ Measured on `us-central1` with Cloud SQL for MySQL 8.4 Enterprise (TLS), Cloud C
 Key capacity takeaways from these runs:
 * **Linear PHP-FPM CPU scaling**: Throughput scaled from `6.21 RPS` at `1 vCPU` to `182.57 RPS` at `30 vCPU` (`~6.1 RPS/vCPU`), while Cloud CDN static responses stayed around `3 ms`, Cloud SQL (`db-custom-32-131072`) peaked at 9 active threads, and Valkey 8.0 Cluster peaked at `23,747 ops/s` (`508 MB` used).
 * **GKE Autopilot single-pod ceiling**: The default Autopilot General-Purpose compute class caps a single pod at `30 vCPU`. With Regional PD (`ReadWriteOnce`, 1 pod), that sustains roughly `173 RPS` within a `<1.2s` P95 budget (around `1,700` to `10,000` simultaneous active students depending on click pacing between 10s and 60s).
-* **Scaling beyond one pod**: Workloads requiring higher sustained RPS need horizontal pod autoscaling (`HPA`) over `ReadWriteMany` storage (Cloud Filestore `REGIONAL` or `HIGH_SCALE_SSD`), plus ProxySQL and Cloud SQL read replicas as database concurrency grows.
+* **Scaling beyond one pod**: Workloads requiring higher sustained RPS need horizontal pod autoscaling (`HPA`) over `ReadWriteMany` storage (`storage-nfs-ganesha` over Regional PD on GKE Standard, or Cloud Filestore `REGIONAL` / `HIGH_SCALE_SSD` for higher pod counts), plus dual-port ProxySQL (`6033` writer / `6034` reader) and Cloud SQL read replicas as database concurrency grows.
+
+### Reference Measurements (Moodle 5.2.6, GKE Standard, NFS-Ganesha RWX, Dual-Port ProxySQL TLS)
+
+Measured on GKE Standard (`3x n2-standard-8` across 3 zones) with `storage-nfs-ganesha` over Regional PD (`pd-ssd` 200 GB), dual-port ProxySQL (`6033` writer / `6034` reader, TLS end-to-end), Cloud SQL for MySQL 8.4 Enterprise (`db-custom-8-32768` primary + read replica), and Memorystore for Valkey 8.0 Cluster (3 shards, 1 replica):
+
+| Workload Step | Active Moodle Pods (vCPU) | Measured RPS | Read Replica `SELECT` Offload | NFS-Ganesha / ProxySQL CPU Peak |
+| :--- | :--- | ---: | ---: | :--- |
+| Functional smoke (`1 VU`) | 3 pods (`6 vCPU`) | `0.7 RPS` (`0.0%` err) | `45.6%` | `0.09 vCPU` / `0.05 vCPU` |
+| Intensive (`150 VUs`, `2-5s` think) | 6 pods (`12 vCPU`) | `62.9 RPS` (`0.2%` err, `438 ms` P50) | `96.4%` | `0.70 vCPU` / `0.72 vCPU` |
+| Intensive (`250 VUs`, `2-5s` think) | 9 pods (`18 vCPU`) | `60.4 RPS` (`0.7%` err, `961 ms` P50) | `96.3%` | `0.74 vCPU` / `0.84 vCPU` |
+| Classroom peak (`2,000 VUs`, `20-40s` think) | 9 pods (`18 vCPU`, `99.99%` CPU) | `82.8 RPS` (`1,066` DB writes) | `95.6%` | `1.35 vCPU` / `1.30 vCPU` |
+
+Key takeaways for multi-pod GKE Standard deployments:
+* **OPcache and realpath tuning is mandatory over NFS**: Raising `opcache.revalidate_freq=60`, enabling `opcache.enable_file_override=1`, and setting `realpath_cache_size=16384k` cut `moodle-nfs-ganesha` CPU by `64%` (`1.99 vCPU` down to `0.70-1.35 vCPU` at `94-125 MiB` RAM) across 9 rootless pods.
+* **Dual-port ProxySQL TLS + Moodle `moodle_read_replica_trait`**: Routing writes and post-write reads to `moodle-proxysql:6033` and read-only queries to `moodle-proxysql:6034` offloaded `95.6%-96.4%` of `SELECT` queries to the Cloud SQL read replica with `0` InnoDB row-lock waits and `5x` backend connection multiplexing (`175` active PHP-FPM workers multiplexed into `70` total Cloud SQL connections).
+* **Sizing rule**: Multi-pod GKE Standard over NFS-Ganesha delivered `~4.6 RPS/vCPU` (`~80%` of single-pod local Regional PD efficiency) while enabling multi-zone HPA without Cloud Filestore. For workloads above `~20-24` pods (`>200 RPS`), switch the storage Kustomize component from `storage-nfs-ganesha` to `storage-filestore`.

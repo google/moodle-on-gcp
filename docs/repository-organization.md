@@ -42,11 +42,12 @@ All Kubernetes manifests are consolidated under [`k8s/`](../k8s/README.md) using
 * [`k8s/components/`](../k8s/components/): Opt-in Kustomize Components:
   * `storage-filestore/`: Cloud Filestore NFS `PersistentVolume` + `PersistentVolumeClaim` (`ReadWriteMany`).
   * `storage-regional-pd/`: Regional Replicated Persistent Disk `StorageClass` + `PV` + `PVC` (`ReadWriteOnce`, automatically sets `replicas: 1`, `Recreate` strategy, and removes HPA).
+  * `storage-nfs-ganesha/`: In-cluster NFS-Ganesha `ReadWriteMany` dynamic provisioner over Regional Replicated PD (`GKE Standard` only, `CAP_DAC_READ_SEARCH` on the NFS server pod while Moodle pods stay rootless and preserve `replicas: 3` + `HPA` without Cloud Filestore).
   * `uploads/`: Dedicated streaming upload pods (`moodle-configmap-uploads` with 7 upload overrides, `moodle-deployment-uploads` with isolated `etc/nginx-uploads` & `etc/php83-uploads` `subPath`s and 15 GiB disk-backed `/tmp`, `Service`, `BackendConfig` with CDN disabled, `HPA`, and Ingress path patch for `/repository/repository_ajax.php`, `/repository/draftfiles_ajax.php`, and `/webservice/upload.php`).
-  * `proxysql/`: Optional ProxySQL `2.7.1` MySQL connection multiplexer for high-concurrency workloads.
+  * `proxysql/`: ProxySQL `2.7.1` TLS MySQL connection multiplexer (enabled by default for MySQL overlays, patches Moodle pods to `moodle-proxysql:6033`, supports `caching_sha2_password`, Cloud SQL `ENCRYPTED_ONLY` TLS, and optional Read Replica `hostgroup 20` splitting).
   * `ssl-redirect/`: `ManagedCertificate` + `FrontendConfig` (HTTP→HTTPS `301` redirect) + Ingress annotations patch.
   * `ingress-nginx/`: Optional OSS NGINX Ingress Controller alternative replacing GCE Ingress.
-* [`k8s/overlays/`](../k8s/overlays/): Ready-to-deploy compositions (`default`, `regional-pd`, `production-ha`, `sample-pt-br`).
+* [`k8s/overlays/`](../k8s/overlays/): Ready-to-deploy compositions (`default`, `regional-pd`, `gke-standard-nfs-ganesha`, `production-ha`, `sample-pt-br`).
 
 ### `moodle-configmap.yaml` Environment Variables Reference
 

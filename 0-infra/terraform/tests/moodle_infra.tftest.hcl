@@ -618,6 +618,45 @@ run "rejects_invalid_solution_attribution_slug" {
   ]
 }
 
+run "gke_module_standard_removes_default_node_pool" {
+  command = plan
+
+  module {
+    source = "./modules/gke"
+  }
+
+  variables {
+    project_id              = "moodle-test-project"
+    region                  = "us-central1"
+    prefix                  = "moodle-std"
+    labels                  = { "goog-packaged-solution" = "moodle-on-gcp", workload = "moodle" }
+    network_id              = "projects/moodle-test-project/global/networks/moodle-vpc"
+    subnetwork_id           = "projects/moodle-test-project/regions/us-central1/subnetworks/moodle-subnet"
+    gke_pods_range_name     = "pod-range-gke-1"
+    gke_services_range_name = "svc-range-gke-1"
+
+    gke_config = {
+      mode                = "standard"
+      deletion_protection = false
+    }
+  }
+
+  assert {
+    condition     = length(google_container_cluster.standard) == 1 && google_container_cluster.standard[0].remove_default_node_pool == true && google_container_cluster.standard[0].initial_node_count == 1
+    error_message = "Standard GKE cluster must set remove_default_node_pool = true and initial_node_count = 1 for STABLE channel API compatibility."
+  }
+
+  assert {
+    condition     = google_container_cluster.standard[0].node_config[0].shielded_instance_config[0].enable_secure_boot == true
+    error_message = "Standard GKE cluster bootstrap node_config must enable Shielded VM Secure Boot to comply with constraints/compute.requireShieldedVm."
+  }
+
+  assert {
+    condition     = length(google_container_node_pool.standard_primary) == 1
+    error_message = "Standard GKE mode must plan the dedicated standard_primary node pool."
+  }
+}
+
 # ==============================================================================
 # Variable Validation Negative Tests
 # ==============================================================================
